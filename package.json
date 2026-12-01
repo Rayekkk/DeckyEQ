@@ -1,6 +1,10 @@
 {
   "name": "deckyeq",
   "version": "1.1.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Rayekkk/DeckyEQ.git"
+  },
   "description": "Live PipeWire equalizer and portable presets for Decky Loader",
   "author": "Rayek",
   "license": "BSD-3-Clause",
