@@ -1,9 +1,9 @@
 """Unprivileged PipeWire filter lifecycle and live control readback.
 
 The equalizer is a WirePlumber smart filter placed in front of one output. WirePlumber
-links whatever plays to that output through it, so DeckyEQ never changes the default
-output, moves streams or touches volumes; if the filter stops, playback continues on
-the output directly at the user's volume."""
+links whatever plays to that output through it, so DeckyEQ never moves streams or changes
+the volume heard (one_volume only keeps Steam off the filter's own volume); if the filter
+stops, playback continues on the output directly at the user's volume."""
 from __future__ import annotations
 
 import asyncio
@@ -124,6 +124,7 @@ class Runtime:
         self.stage_library = STAGE_LIBRARY
         self.sink_owner = None  # deckyeq.owner of the listed DeckyEQ sink, when pactl reports it.
         self.sink_index = None  # Our sink's pactl index: its own events need no reaction.
+        self.own_sink = self.target_sink = None  # pactl's entries for our sink and the target, from the last scan.
         self.target_index = None  # The target's pactl index: its events (e.g. a port switch) need a quick reaction.
         self.supported = platform.system() == "Linux" and getattr(os, "geteuid", lambda: 0)() != 0 and all(self.tools.values())
         self.reason = None if self.supported else "Requires a non-root Decky session on Linux with system PipeWire and PulseAudio compatibility tools."
@@ -303,17 +304,44 @@ class Runtime:
         self.sink_index = ours.get("index") if ours and type(ours.get("index")) is int else None
         target = next((s for s in sinks if isinstance(s, dict) and self.target and s.get("name") == self.target), None)
         self.target_index = target.get("index") if target and type(target.get("index")) is int else None
+        self.own_sink, self.target_sink = ours, target
         props = ours.get("properties") if ours else None
         self.sink_owner = props.get("deckyeq.owner") if isinstance(props, dict) else None
         return self.outputs, self.default
 
-    async def _set_level(self, target, level):
-        level = checked_level(level)
+    async def _put_level(self, target, level):
         if level["mute"]:
             await self.run("pactl", "set-sink-mute", target, "1")
         await self.run("pactl", "set-sink-volume", target, *(str(v) for v in level["values"]))
         if not level["mute"]:
             await self.run("pactl", "set-sink-mute", target, "0")
+
+    async def one_volume(self):
+        """Keep Steam's volume the output's alone. Steam lists DeckyEQ as an output, and choosing it made its
+        slider set the filter's own volume, a second one in front of the output that WirePlumber also restores
+        on every start: Steam showed a volume while nothing played. So the filter's own volume stays at 100%,
+        and choosing DeckyEQ hands Steam to the output with the volume that was heard (EQ still applies there)."""
+        if not self.running or self.own_sink is None or self.target_sink is None:
+            return
+        own, output = sink_level(self.own_sink), sink_level(self.target_sink)
+        unity = {"values": [UNITY_VOLUME] * len(own["values"]), "mute": False}
+        if self.default == SINK_NAME:
+            # PulseAudio volumes are cubic, so the product of the two volumes is the volume heard.
+            factor = max(own["values"]) / UNITY_VOLUME
+            heard = checked_level({"values": [min(10 * UNITY_VOLUME, round(v * factor)) for v in output["values"]],
+                                   "mute": output["mute"] or own["mute"]})
+            writes = [(self.target, heard)] if heard != output else []
+            writes += [(SINK_NAME, unity)] if own != unity else []
+            for name, level in writes[::-1] if factor > 1 else writes:  # Never louder in between.
+                await self._put_level(name, level)
+            await self.run("pactl", "set-default-sink", self.target)
+            self.default = self.target
+        elif own != unity:
+            await self._put_level(SINK_NAME, unity)
+
+    async def _set_level(self, target, level):
+        level = checked_level(level)
+        await self._put_level(target, level)
         sinks = await self.json_run("pactl", "--format=json", "list", "sinks")
         sink = next((s for s in sinks if s.get("name") == target), None)
         if sink is None or sink_level(sink) != level:

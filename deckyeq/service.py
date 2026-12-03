@@ -187,7 +187,7 @@ class Service:
             pass  # recover() keeps what it could not settle and tries on the next event; main.py logs the first try.
 
     async def _sync(self, data, max_age=0.0):
-        """Bring the filter in line with data. It never changes outputs, streams or volumes."""
+        """Bring the filter in line with data. Apart from one_volume, it never changes outputs, streams or volumes."""
         runtime = self.runtime
         if not runtime.supported:
             if data["enabled"]:
@@ -232,6 +232,7 @@ class Service:
             self._idle(bypassed=data["speakers_only"] and any(o["name"] == data["target"] and not o["speaker"]
                                                                for o in runtime.outputs))
             return
+        await runtime.one_volume()
         # Playback that Steam sends elsewhere does not pass the filter; apps that pick the target
         # themselves still do, so "standby" describes Steam's output, not every stream.
         playing = default in (data["target"], SINK_NAME)

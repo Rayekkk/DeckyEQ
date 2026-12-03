@@ -248,8 +248,8 @@ Turn it off to use EQ on a headset as well.
 <a href="docs/screenshots/output.png"><img src="docs/screenshots/output.png" alt="Output page with Apply EQ to and Speakers only" width="360"></a>
 
 **Show details** shows Steam's current output and offers **Reconnect EQ**. While EQ is on,
-Steam also lists **DeckyEQ** as an output; choosing it is the same as choosing the output EQ
-applies to.
+Steam also lists **DeckyEQ** as an output; choosing it switches Steam back to the output EQ
+applies to, at the same volume, so there is only one volume to set.
 
 ### About
 
@@ -269,7 +269,7 @@ described in [Updating](#updating).
 | **Unavailable** | A system tool or the audio session is missing; the reason is shown. On the tested stock SteamOS every tool was already there. |
 | The sound is too quiet | Raise **Volume boost** or **Input level**. Only EQ boosts above +6 dB lower the level. |
 | The sound is squashed or pumps | The limiter is working hard. Lower **Input level** or **Volume boost**; more gain past that point only compresses the sound. |
-| Steam lists **DeckyEQ** as an output | Normal while EQ is on. Choosing it is the same as choosing the output EQ applies to. |
+| Steam lists **DeckyEQ** as an output | Normal while EQ is on. Choosing it switches Steam back to the output EQ applies to, at the same volume. |
 | **Own sound for** is missing | It appears only while a game runs. |
 | My edits are not in the exported presets | **Export your presets** contains saved presets. Save first, or use **Export this sound**. |
 | A file from another equalizer is refused | Import accepts DeckyEQ JSON files only; convert EasyEffects or Equalizer APO files first. |
@@ -286,7 +286,7 @@ in each version.
 
 DeckyEQ runs its equalizer as a WirePlumber **smart filter** in front of the output you choose.
 WirePlumber sends whatever plays to that output through the filter first, so DeckyEQ never
-changes the default output, never moves streams and never touches a volume. When Steam plays
+changes the default output, never moves streams and never changes the volume you hear. When Steam plays
 to another output, EQ waits. If the filter stops for any reason, playback continues on the
 output directly at your volume. Disabling or unloading the plugin stops the filter and keeps
 your presets.

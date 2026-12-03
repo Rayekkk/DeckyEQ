@@ -40,6 +40,9 @@ All notable changes to DeckyEQ, newest first.
 
 ### 🐛 Fixed
 
+- **Volume:** choosing **DeckyEQ** as Steam's output no longer adds a second, hidden volume. Steam
+  switches back to the speakers at the same volume, and DeckyEQ's own volume stays at 100%, so a
+  restart can no longer leave you without sound while Steam shows a volume.
 - **Settings:** if the settings file is damaged, DeckyEQ restores your most recent settings instead of the
   ones before them, and keeps the damaged file beside it.
 - **Errors:** an unexpected error, or a file DeckyEQ cannot write, shows a short message instead of details

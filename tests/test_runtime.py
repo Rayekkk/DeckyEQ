@@ -202,6 +202,41 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.runtime.stop()
         self.assertEqual(self.runtime.mock_default, "alsa_output.speaker")
 
+    async def one_volume(self, own, mute=False, default=SINK_NAME):
+        await self.start()
+        self.runtime.virtual.update(mute=mute, volume={c: {"value": own} for c in ("front-left", "front-right")})
+        self.runtime.mock_default = default
+        await self.runtime.scan()
+        self.runtime.commands.clear()
+        await self.runtime.one_volume()
+        speaker = sink_level(self.runtime.sinks[0])
+        return speaker, sink_level(self.runtime.virtual)
+
+    async def test_choosing_deckyeq_hands_steam_to_the_output_at_the_volume_heard(self):
+        speaker, own = await self.one_volume(UNITY_VOLUME // 2)
+        self.assertEqual(speaker, {"values": [22932, 22932], "mute": False})  # 70% x 50%, as heard before.
+        self.assertEqual(own, {"values": [UNITY_VOLUME] * 2, "mute": False})
+        self.assertEqual(self.runtime.mock_default, "alsa_output.speaker")
+        # The output is lowered before the filter is raised, so nothing gets louder in between.
+        self.assertEqual([c[2] for c in self.writes()][:2], ["alsa_output.speaker", "alsa_output.speaker"])
+
+    async def test_a_muted_deckyeq_choice_mutes_the_output(self):
+        speaker, own = await self.one_volume(UNITY_VOLUME, mute=True)
+        self.assertEqual(speaker, {"values": [45864, 45864], "mute": True})
+        self.assertEqual(own, {"values": [UNITY_VOLUME] * 2, "mute": False})
+        self.assertEqual(self.runtime.mock_default, "alsa_output.speaker")
+
+    async def test_a_restored_filter_volume_is_reset_while_steam_plays_to_the_output(self):
+        # WirePlumber restores the filter's last volume on start, here muted: Steam showed 70% and nothing played.
+        speaker, own = await self.one_volume(0, mute=True, default="alsa_output.speaker")
+        self.assertEqual(speaker, {"values": [45864, 45864], "mute": False})
+        self.assertEqual(own, {"values": [UNITY_VOLUME] * 2, "mute": False})
+        self.assertEqual({c[2] for c in self.writes()}, {SINK_NAME})
+
+    async def test_one_volume_leaves_a_settled_session_alone(self):
+        await self.one_volume(UNITY_VOLUME, default="alsa_output.speaker")
+        self.assertEqual(self.writes(), [])
+
     async def test_abandon_hands_steams_output_back_without_awaiting(self):
         await self.start()
         calls = []

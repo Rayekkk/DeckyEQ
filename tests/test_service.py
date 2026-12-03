@@ -47,6 +47,7 @@ class FakeRuntime:
     async def close_events(self): self.events.append("close_events")
     def abandon(self): self.events.append("abandon")
     async def scan(self): return self.outputs, self.default
+    async def one_volume(self): self.events.append("one_volume")
     async def start(self, eq, target, boost=0.0, speakers_only=False):
         self.events.append("start")
         self.process, self.target = SimpleNamespace(returncode=None), target

@@ -179,8 +179,8 @@ def filter_config(eq, target, owner, stage=STAGE_LIBRARY, boost=0.0):
                                      "inputs": [f"bass_{c}:In" for c in CHANNELS],
                                      "outputs": [f"stage:out_{c}" for c in CHANNELS]},
                     # A WirePlumber (0.5+) smart filter: playback aimed at the target output,
-                    # directly or as the default, is linked through this sink first. The filter
-                    # is never chosen as the default output itself (filter.smart.targetable).
+                    # directly or as the default, is linked through this sink first. Steam still lists
+                    # it as an output; Runtime.one_volume hands that choice back to the target.
                     "capture.props": {"node.name": SINK_NAME, "media.class": "Audio/Sink",
                                       "node.description": "DeckyEQ", "deckyeq.owner": owner,
                                       "filter.smart": True, "filter.smart.name": "deckyeq",
