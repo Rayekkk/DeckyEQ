@@ -9,7 +9,22 @@ not published releases. The public build includes the later audio and dropdown
 fixes. Its GitHub preparation and updater checks run locally; that prepared
 archive has not been installed on the device.
 
-## Unreleased (2026-10-28): shared DeckyKit modules
+## 1.1.1 (2026-12-03)
+
+The public 1.1.1 is a new build; the internal 1.1.1 build named below in the 1.1.0 record
+predates it. Device: Legion Go 2, PipeWire 1.6.8, WirePlumber 0.5 (as below), installed
+through Decky's installer (57 of 57 files match the ZIP).
+
+- `npm run check` passes on Windows (backend tests also in WSL).
+- Choosing DeckyEQ as the default output (as Steam does) hands it back to the speakers within
+  0.3 s; the filter's own volume stays at 100% and a mute moves to the speakers.
+- A filter volume restored muted by WirePlumber is reset to 100% on start; the speakers'
+  volume is left alone.
+- The filter killed under the plugin is rebuilt within 0.5 s; the default output is unchanged.
+- The owner chose DeckyEQ in Steam's output list and listened: the output switched back to the
+  speakers and played at the volume Steam showed.
+
+## 1.1.1 development (2026-10-28): shared DeckyKit modules
 
 Device: Legion Go 2 (83N0, BIOS RRCN16WW), SteamOS 3.9.5 (build 20261023.100), kernel
 7.2.7-valve2, Decky Loader 3.3.1, PipeWire 1.6.8, WirePlumber 0.5.18. Installed through

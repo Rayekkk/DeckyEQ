@@ -2,7 +2,7 @@
 
 All notable changes to DeckyEQ, newest first.
 
-## [Unreleased]
+## [1.1.1] - 2026-12-03
 
 ### ✨ Added
 
