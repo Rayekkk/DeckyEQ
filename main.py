@@ -23,6 +23,7 @@ from deckyeq.storage import PresetFiles, Store  # noqa: E402
 
 REPOSITORY = "Rayekkk/DeckyEQ"
 STARTING = "DeckyEQ is still starting. Try again."
+dk_rpc.end_listener_at_eof(decky)  # else Decky 3.3.1 may SIGKILL a stop (DeckyKit DECKY-PITFALLS §1)
 # No ready event here: Decky may start _main again on the same instance, so each start has its own gate (_wait).
 rpc = dk_rpc.boundary(decky.logger)
 
