@@ -9,6 +9,22 @@ not published releases. The public build includes the later audio and dropdown
 fixes. Its GitHub preparation and updater checks run locally; that prepared
 archive has not been installed on the device.
 
+## 1.2.0 (2026-12-08)
+
+Device: Legion Go 2, Decky Loader 3.3.1, installed through Decky's installer (57 of 57 files
+match the ZIP). The audio path is unchanged from 1.1.1.
+
+- `npm run check` passes on Windows (backend tests also in WSL); GitHub CI green on f3f4b7e.
+- Six reloads in a row, right after each start: every stop took 0.1 s, none was killed; then
+  one plugin process, one filter, one `pactl subscribe`, one DeckyEQ sink, default output unchanged.
+- Status after install: EQ active on the speakers; no warnings in Decky's log.
+- Update check answers `ok`: current 1.2.0, latest published 1.1.1, no update offered and no banner.
+  The banner and the update through Decky's installer can only run against a newer
+  published release; they are checked after 1.2.0 is published.
+- Idle load over 53 minutes with EQ on (1.1.1, same audio path): 2 s CPU for the plugin,
+  3 s for the filter, none for `pactl subscribe`.
+- The panel renders (QAM screenshot) and shows version 1.2.0.
+
 ## 1.1.1 (2026-12-03)
 
 The public 1.1.1 is a new build; the internal 1.1.1 build named below in the 1.1.0 record
