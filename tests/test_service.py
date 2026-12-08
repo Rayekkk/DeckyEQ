@@ -320,6 +320,19 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         await self.service._sync(self.service.data)
         self.assertTrue(self.runtime.running)
 
+    async def test_a_slider_edit_while_bypassed_waits_for_the_speakers(self):
+        await self.act("enable", enabled=True)
+        self.runtime.outputs[0]["speaker"] = False
+        await self.service._sync(self.service.data)
+        eq = flat_eq()
+        eq["bass"] = 4
+        with patch.object(self.runtime, "scan", side_effect=AssertionError("rescanned for a slider step")):
+            self.assertTrue((await self.act("edit", eq=eq))["ok"])
+        self.runtime.outputs[0]["speaker"] = True
+        await self.service._sync(self.service.data)  # The output's next event.
+        self.assertTrue(self.runtime.running)
+        self.assertEqual(self.runtime.eq["bass"], 4)
+
     async def test_disabled_monitor_does_not_poll_audio_tools(self):
         with patch.object(self.runtime, "scan", side_effect=AssertionError("scanned while off")):
             await self.service._sync(self.service.data)

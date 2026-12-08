@@ -397,9 +397,11 @@ class Service:
         # Editing a library entry must not touch audio.
         audio = [key for key in AUDIO_KEYS if updated[key] != old[key]] if self.runtime.supported else []
         draft_only = bool(audio) and set(audio) <= {"working", "boost"}
-        # While audio is paused after a failure, or still connecting, a draft edit is only kept; the
-        # monitor applies it when it retries, instead of every slider step restarting the filter.
-        kept = draft_only and (time.monotonic() < self.retry_at or self.owed and not self.runtime.running)
+        # While audio is paused after a failure, still connecting, or not passing the filter (headphones under
+        # Speakers only, output gone), a draft edit is only kept; the monitor applies it on the next retry or
+        # audio event, instead of every slider step restarting the filter or rescanning outputs.
+        kept = draft_only and (time.monotonic() < self.retry_at or not self.runtime.running
+                               and (self.owed or self.phase in ("bypassed", "waiting")))
         try:
             if draft_only and self.phase in ("active", "standby") and self.runtime.running:
                 try:  # A slider edit needs no output rescan.
