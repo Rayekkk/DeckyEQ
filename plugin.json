@@ -9,8 +9,12 @@
   "publish": {
     "tags": [
       "audio",
-      "utilities"
+      "sound",
+      "pipewire",
+      "speakers",
+      "headphones"
     ],
-    "description": "Live 10-band equalizer: curve editor, bass, treble, stereo width, volume boost with a limiter, presets and per-game sound."
+    "description": "Live 10-band equalizer: curve editor, bass, treble, stereo width, volume boost with a limiter, presets and per-game sound.",
+    "image": "https://raw.githubusercontent.com/Rayekkk/DeckyEQ/main/DeckyEQ.png"
   }
 }
