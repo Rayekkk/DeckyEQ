@@ -200,4 +200,4 @@ class UpdateLifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manifest["version"], package["version"])
         self.assertEqual(package["license"], "BSD-3-Clause")
         self.assertEqual(manifest["flags"], [])
-        self.assertIn("Copyright (c) 2026, Rayekkk", (ROOT / "LICENSE").read_text())
+        self.assertIn("Copyright (c) 2026, Rayek", (ROOT / "LICENSE").read_text())

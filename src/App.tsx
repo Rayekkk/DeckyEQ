@@ -362,7 +362,7 @@ export function App({ controller, files, updates, visible = true, toast }: {
     {section === "output" && <OutputPage page={page} />}
     {section === "about" && <AboutPage name="DeckyEQ" version={snapshot.version} license="BSD-3-Clause" source="github.com/Rayekkk/DeckyEQ"
       description="A live equalizer with portable presets for your handheld's sound."
-      notes="Copyright (c) 2026 Rayekkk. Dependency notices are included in the plugin package."
+      notes="Copyright (c) 2026 Rayek. Dependency notices are included in the plugin package."
       credits={[["PipeWire", "Runs the filters, with DeckyEQ's own limiter. No extra audio packages."]]}
       updates={updates} home={snapshot.home} />}
   </PageShell>;
