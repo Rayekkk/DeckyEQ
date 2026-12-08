@@ -5,5 +5,12 @@
   "flags": [],
   "api_version": 1,
   "main": "main.py",
-  "bin": "dist/index.js"
+  "bin": "dist/index.js",
+  "publish": {
+    "tags": [
+      "audio",
+      "utilities"
+    ],
+    "description": "Live 10-band equalizer: curve editor, bass, treble, stereo width, volume boost with a limiter, presets and per-game sound."
+  }
 }

@@ -5,7 +5,7 @@
     "type": "git",
     "url": "git+https://github.com/Rayekkk/DeckyEQ.git"
   },
-  "description": "Live PipeWire equalizer and portable presets for Decky Loader",
+  "description": "Live 10-band equalizer: curve editor, bass, treble, stereo width, volume boost with a limiter, presets and per-game sound.",
   "author": "Rayek",
   "license": "BSD-3-Clause",
   "type": "module",
