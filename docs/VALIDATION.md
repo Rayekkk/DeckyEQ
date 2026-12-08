@@ -19,8 +19,12 @@ match the ZIP). The audio path is unchanged from 1.1.1.
   one plugin process, one filter, one `pactl subscribe`, one DeckyEQ sink, default output unchanged.
 - Status after install: EQ active on the speakers; no warnings in Decky's log.
 - Update check answers `ok`: current 1.2.0, latest published 1.1.1, no update offered and no banner.
-  The banner and the update through Decky's installer can only run against a newer
-  published release; they are checked after 1.2.0 is published.
+  After publishing, the installed 1.2.0 was renumbered 1.1.99 on the device: the update check
+  offered 1.2.0 with the release's SHA-256, the banner and Decky's badge appeared, and
+  **Update to 1.2.0** opened Decky's install window. Confirming it installed 1.2.0 (stops in
+  0.1 s, EQ active, preset, boost and presets kept, settings file untouched).
+- The release notes showed `&lt;version&gt;` literally in **What's new**: the panel shows a
+  release body as it is, so the CHANGELOG entry was reworded without angle brackets.
 - Idle load over 53 minutes with EQ on (1.1.1, same audio path): 2 s CPU for the plugin,
   3 s for the filter, none for `pactl subscribe`.
 - The panel renders (QAM screenshot) and shows version 1.2.0.

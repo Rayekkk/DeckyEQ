@@ -12,7 +12,7 @@ All notable changes to DeckyEQ, newest first.
 
 ### 🔧 Changed
 
-- **Updates:** **Update to &lt;version&gt;** downloads the release and opens Decky's install window; no more installing
+- **Updates:** the **Update to** button downloads the release and opens Decky's install window; no more installing
   the ZIP by hand.
 
 ## [1.1.1] - 2026-12-03
