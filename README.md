@@ -46,7 +46,7 @@ crackling. Your latest edits are kept when you close the menu or restart Decky.
 | System | SteamOS in Gaming Mode with [Decky Loader](https://decky.xyz) (tested on SteamOS 3.9.5 with Decky Loader 3.3.0) |
 | Audio | PipeWire with WirePlumber 0.5 or newer, as in SteamOS 3.7 and newer (tested on PipeWire 1.6.8 and WirePlumber 0.5.18) |
 | Extra packages | None: `pipewire`, `pw-cli`, `pw-dump`, `pactl` and `python3` come with SteamOS; no EasyEffects or other audio plugins |
-| Internet | Only to check for and download updates |
+| Internet | Only to check for (when Decky starts, then once a day) and download updates |
 
 On the Legion Go 2 the audio routing, live changes, the untouched volume and output, the
 limiter, behaviour after a crash and the CPU use (none while nothing plays) were measured,
@@ -72,11 +72,12 @@ switch back in **Decky Settings → General → Store channel → Default**.
 ### Updating
 
 1. Open **About → Check for updates**.
-2. Choose **Download &lt;version&gt;**; the ZIP appears in your Downloads folder.
-3. Install it through **Decky Settings → Developer → Install Plugin from ZIP**.
+2. Choose **Update to &lt;version&gt;**. The ZIP is checked, saved to your Downloads folder and Decky's install
+   window opens.
+3. Confirm it. If you closed the window, **Install &lt;version&gt;** opens it again.
 
-DeckyEQ never installs anything by itself, and it contacts GitHub only when you press a
-button. If the repository has no release yet, About says **No public release yet**.
+DeckyEQ installs nothing without your confirmation. It asks GitHub for a new release when Decky starts,
+then once a day, and shows a green banner and Decky's update badge when there is one. If the repository has no release yet, About says **No public release yet**.
 
 <details>
 <summary><b>How updates are checked</b></summary>

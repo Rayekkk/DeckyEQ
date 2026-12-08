@@ -2,7 +2,7 @@ import { ReactElement, useEffect, useRef, useState, useSyncExternalStore } from 
 import { DialogBody, DialogButton, DialogFooter, DropdownItem, Focusable,
   PanelSection, PanelSectionRow, showModal, ShowModalProps, SliderField, ToggleField } from "@decky/ui";
 import { version as built } from "../package.json";
-import { AboutPage, UpdateController, UpdateSection } from "./about";
+import { AboutPage, UpdateController, UpdateSection, UpdateBanner } from "./about";
 import { Controller } from "./controller";
 import { CurveDialog } from "./curve";
 import { CurveGraph } from "./editor";
@@ -339,6 +339,7 @@ export function App({ controller, files, updates, visible = true, toast }: {
   </>;
 
   if (!section) return <div className="deq"><style>{styles}</style>
+    {updates && <UpdateBanner controller={updates} onOpen={() => navigate("about")} />}
     <div className="deq-card">
       <div className="deq-status"><span className={`deq-dot ${audio.phase === "active" && view.connected ? "live" : ""}`} />
         {!view.connected ? "Disconnected" : view.saving || view.busy ? "Applying…" : phases[audio.phase] ?? audio.phase}

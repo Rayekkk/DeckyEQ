@@ -298,7 +298,7 @@ it("keeps the open page while QAM hides and shows again", async () => {
   visibility(true);
   expect(screen.getByRole("heading", { name: "Output" })).toBeTruthy();
   expect(decky.perform).not.toHaveBeenCalled();
-  expect(decky.checkUpdates).not.toHaveBeenCalled();
+  expect(decky.checkUpdates).toHaveBeenCalledOnce();  // the main page's own check
 });
 
 it("keeps updates in About and retains a requested result while QAM is hidden", async () => {
@@ -318,10 +318,10 @@ it("keeps updates in About and retains a requested result while QAM is hidden", 
   await act(async () => resolve({ ok: true, current_version: "1.0.0", update_available: false, download_available: false, no_release: true }));
   visibility(true);
   expect(screen.getByText("No public release yet")).toBeTruthy();
-  expect(decky.checkUpdates).toHaveBeenCalledOnce();
+  expect(decky.checkUpdates).toHaveBeenCalledTimes(2);
   plugin.onDismount();
   fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
-  expect(decky.checkUpdates).toHaveBeenCalledOnce();
+  expect(decky.checkUpdates).toHaveBeenCalledTimes(2);
 });
 
 it("pauses hidden polling but accepts an explicit preset selection", async () => {

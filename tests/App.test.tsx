@@ -966,7 +966,7 @@ it("follows the five-slider switch in every view", async () => {
   const full = await openFull();
   expect(full.querySelectorAll(".deq-hit")).toHaveLength(10);
   expect((within(full).getByRole("combobox", { name: "Preset" }).closest("[style*=grid]") as HTMLElement).style.gridTemplateColumns)
-    .toBe("minmax(0, 2fr) minmax(0, 1fr)");  // The preset name gets twice the room of the switch.
+    .toMatch(/^minmax\(0(px)?, 2fr\) minmax\(0(px)?, 1fr\)$/);  // Twice the room of the switch; jsdom 31 writes 0 as 0px.
   fireEvent.click(within(rendered.container).getByRole("switch", { name: "Five sliders" }));
   expect(full.querySelectorAll(".deq-hit")).toHaveLength(5);
   back();

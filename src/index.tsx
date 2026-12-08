@@ -40,6 +40,7 @@ const toast = (body: string) => notify("DeckyEQ", body);
 export default definePlugin(() => {
   const controller = new Controller({ status, perform });
   const updates = new UpdateController({ check: checkUpdates, download: downloadUpdate }, "deckyeq");
+  updates.watch();
   // Runs while the QAM is closed too: a game with its own sound gets it within two seconds of starting.
   // null: not reported yet, so the first tick also reports "no game" (a reboot may have left one active).
   // A change of game (or none) counts only once two reads in a row agree: launchers and restarts blip.

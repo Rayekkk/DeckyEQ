@@ -39,19 +39,19 @@ it("downloads the selected version once and retains progress across page remount
   const client = { check: vi.fn().mockResolvedValue(available), download: vi.fn(() => pending.promise) };
   const { controller, page } = setup(client);
   await click("Check for updates");
-  await click("Download 1.0.1");
+  await click("Update to 1.0.1");
   await click("Downloading ZIP…");
   expect(client.download).toHaveBeenCalledExactlyOnceWith("1.0.1");
   page.unmount();
   const reopened = render(<UpdateSection controller={controller} version={version} />);
   expect((screen.getByRole("button", { name: "Check for updates" }) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByText("Downloading ZIP…")).toBeTruthy();
-  await act(async () => pending.resolve({ ok: true, version: "1.0.1", path: "/home/deck/Downloads/DeckyEQ-1.0.1.zip" }));
+  await act(async () => pending.resolve({ ok: true, version: "1.0.1", path: "/home/deck/Downloads/DeckyEQ-1.0.1.zip", sha256: "ab", plugin: "X" }));
   expect(screen.getByText("Saved to /home/deck/Downloads/DeckyEQ-1.0.1.zip.")).toBeTruthy();
-  expect(screen.getByText("To install it, turn on Developer mode in Decky settings → General, then use Developer → Install plugin from ZIP.")).toBeTruthy();
+  expect(screen.getByText("Confirm the update in Decky's window. No window? Turn on Developer mode in Decky settings → General, then use Developer → Install plugin from ZIP.")).toBeTruthy();
   expect(screen.getByText("1.0.1 downloaded")).toBeTruthy();
   expect(screen.queryByText("Update available")).toBeNull();  // The downloaded ZIP replaces the offer.
-  expect(screen.queryByRole("button", { name: "Download 1.0.1" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Update to 1.0.1" })).toBeNull();
   reopened.unmount();
   render(<UpdateSection controller={controller} version={version} />);
   expect(screen.getByText("1.0.1 downloaded")).toBeTruthy();
@@ -84,17 +84,17 @@ it("serializes repeated checks and allows retry after an error", async () => {
   client.check.mockResolvedValue(available);
   await click("Check for updates");
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.getByRole("button", { name: "Download 1.0.1" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Update to 1.0.1" })).toBeTruthy();
 });
 
 it("does not treat a failed or mismatched download as completed", async () => {
   setup({ check: vi.fn().mockResolvedValue(available), download: vi.fn()
     .mockResolvedValueOnce({ ok: false, error: "Release changed. Check again." })
-    .mockResolvedValueOnce({ ok: true, version: "1.0.2", path: "/wrong.zip" }) });
+    .mockResolvedValueOnce({ ok: true, version: "1.0.2", path: "/wrong.zip", sha256: "ab", plugin: "X" }) });
   await click("Check for updates");
-  await click("Download 1.0.1");
+  await click("Update to 1.0.1");
   expect(screen.getByRole("alert").textContent).toMatch(/Release changed/);
-  await click("Download 1.0.1");
+  await click("Update to 1.0.1");
   expect(screen.getByRole("alert").textContent).toMatch(/Could not confirm/);
   expect(screen.queryByText(/ downloaded$/)).toBeNull();
 });
@@ -113,21 +113,21 @@ it("ignores completion from an unloaded plugin session", async () => {
 
 it("removes a stale download notice when the public release changes", async () => {
   const client = { check: vi.fn().mockResolvedValue(available),
-    download: vi.fn().mockResolvedValue({ ok: true, version: "1.0.1", path: "/Downloads/DeckyEQ-1.0.1.zip" }) };
+    download: vi.fn().mockResolvedValue({ ok: true, version: "1.0.1", path: "/Downloads/DeckyEQ-1.0.1.zip", sha256: "ab", plugin: "X" }) };
   setup(client);
   await click("Check for updates");
-  await click("Download 1.0.1");
+  await click("Update to 1.0.1");
   client.check.mockResolvedValue({ ...available, latest_version: "1.0.2" });
   await click("Check for updates");
   expect(screen.queryByText(/ downloaded$/)).toBeNull();
-  expect(screen.getByRole("button", { name: "Download 1.0.2" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Update to 1.0.2" })).toBeTruthy();
 });
 
 it("drops an old offer when a later check fails", async () => {
   const client = { check: vi.fn().mockResolvedValueOnce(available).mockRejectedValueOnce(new Error("rate limit")), download: vi.fn() };
   setup(client);
   await click("Check for updates");
-  expect(screen.getByRole("button", { name: "Download 1.0.1" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Update to 1.0.1" })).toBeTruthy();
   await click("Check for updates");
   expect(screen.getByRole("alert").textContent).toBe("rate limit");
   expect(screen.queryByRole("button", { name: /Download/ })).toBeNull();
@@ -135,25 +135,25 @@ it("drops an old offer when a later check fails", async () => {
 
 it("describes each state in UI.md's words, without repeating what the button says", async () => {
   const client = { check: vi.fn().mockResolvedValueOnce({ ...available, no_release: true, update_available: false, download_available: false })
-    .mockResolvedValueOnce(available), download: vi.fn().mockResolvedValue({ ok: true, version: "1.0.1", path: "/Downloads/DeckyEQ-1.0.1.zip" }) };
+    .mockResolvedValueOnce(available), download: vi.fn().mockResolvedValue({ ok: true, version: "1.0.1", path: "/Downloads/DeckyEQ-1.0.1.zip", sha256: "ab", plugin: "X" }) };
   setup(client);
   expect(screen.getByText(installed)).toBeTruthy();
-  expect(screen.getByText("Check for updates when you need them.")).toBeTruthy();
+  expect(screen.getByText("Checked automatically once a day.")).toBeTruthy();
   await click("Check for updates");
   expect(screen.getByText("No public release yet").closest(".preview-field")!.querySelector("small")).toBeNull();
   await click("Check for updates");
   expect(screen.getByText("Update available")).toBeTruthy();
   expect(screen.getByText("Version 1.0.1 (2.0 MB).")).toBeTruthy();
-  await click("Download 1.0.1");
+  await click("Update to 1.0.1");
   expect(screen.getByText("Saved to /Downloads/DeckyEQ-1.0.1.zip.")).toBeTruthy();
 });
 
 it("reads answers wrapped as D2 state too, as Legion Go 2 Companion's backend sends them", async () => {
   const { ok, ...fields } = available;
   setup({ check: vi.fn().mockResolvedValue({ ok, state: fields }),
-    download: vi.fn().mockResolvedValue({ ok: true, state: { version: "1.0.1", path: "/home/deck/Downloads/DeckyEQ-1.0.1.zip" } }) });
+    download: vi.fn().mockResolvedValue({ ok: true, state: { version: "1.0.1", path: "/home/deck/Downloads/DeckyEQ-1.0.1.zip", sha256: "ab", plugin: "X" } }) });
   await click("Check for updates");
-  await click("Download 1.0.1");
+  await click("Update to 1.0.1");
   expect(screen.getByText("1.0.1 downloaded")).toBeTruthy();
 });
 
@@ -171,7 +171,7 @@ it("lays out About with the plugin's info first and Updates at the very bottom",
 
 it("says a check could not complete, and shows the ZIP from the home folder", async () => {
   const client = { check: vi.fn().mockRejectedValueOnce(new Error("rate limit")).mockResolvedValue(available),
-    download: vi.fn().mockResolvedValue({ ok: true, version: "1.0.1", path: "/home/deck/Downloads/DeckyEQ-1.0.1.zip" }) };
+    download: vi.fn().mockResolvedValue({ ok: true, version: "1.0.1", path: "/home/deck/Downloads/DeckyEQ-1.0.1.zip", sha256: "ab", plugin: "X" }) };
   const controller = new UpdateController(client);
   sessions.push(controller);
   render(<UpdateSection controller={controller} version={version} home="/home/deck" />);
@@ -179,6 +179,6 @@ it("says a check could not complete, and shows the ZIP from the home folder", as
   expect(screen.getByText("Could not complete")).toBeTruthy();
   expect(screen.getByText(installed)).toBeTruthy();
   await click("Check for updates");
-  await click("Download 1.0.1");
+  await click("Update to 1.0.1");
   expect(screen.getByText("Saved to ~/Downloads/DeckyEQ-1.0.1.zip.")).toBeTruthy();  // Not the user's name.
 });
