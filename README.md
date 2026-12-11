@@ -37,7 +37,7 @@ A limiter always guards the output, so a boost turns loud peaks down smoothly in
 | **Plugin loader** | [Decky Loader](https://decky.xyz) |
 | **Extra packages** | None, and no root access |
 
-Not checked on the device yet: headphone and Bluetooth changes, sleep and resume, and longer listening.
+Not checked on the device yet: headphones and Bluetooth.
 
 ## Installation
 

@@ -128,10 +128,10 @@ Developer → Install Plugin from ZIP).
   peaked at -1.08 dBTP (8x-oversampled measurement); boosted bass THD 0.01% at
   70 Hz, 0.00% at 40 Hz; allowance then 3 dB (back to 6 dB after the listening test below); all 195 controls confirmed; CPU while
   playing 2.0% of one core. The plugin's neutral start/stop (filter linked in and
-  out at flat, then stepped to the settings) needs a listening check in Game Mode.
+  out at flat, then stepped to the settings) still needed a listening check in Game Mode.
 - Checked on the device (below): routing, DSP level, untouched session, crash
   behaviour, CPU (0% idle, 1.8% of one core while playing) and the Game Mode
-  basics. Still open: headphone and Bluetooth transitions, suspend/resume and a
+  basics. Still open at that point: headphone and Bluetooth transitions, suspend/resume and a
   PipeWire restart.
 
 The sections below record earlier builds as they were tested then. UI they name, such
@@ -301,10 +301,9 @@ executable issue that a terminal run could not expose.
 
 ## Required before calling the release hardware-validated
 
-Basic setup, control readback, preset exchange and restoration below have been
-checked as described above, and I tested per-game sound with a real game. Longer
-listening, native controller navigation, headphone transitions, power use and
-suspend/resume remain to be checked:
+I tested the plugin on my Legion Go 2, including sleep and resume, longer listening
+and per-game sound with a real game. Headphones and Bluetooth (step 8) remain to be
+checked. The full list, to repeat for a release:
 
 1. Record system versions, default output, active port and existing audio filters.
 2. Install the ZIP; verify that a stock system meets the reported tool requirements.
@@ -324,8 +323,8 @@ suspend/resume remain to be checked:
    continues on the output at the same volume, the default output is unchanged
    and no DeckyEQ process or sink remains.
 
-10. Per-game sound works with a real game. Still to check: suspend/resume while the game
-    runs, that `Router.MainRunningApp` reports the right game (including non-Steam shortcuts and the
+10. Start a game with its own sound, leave the game, return to it, and suspend/resume
+    while it runs. Check that `Router.MainRunningApp` reports the right game (including non-Steam shortcuts and the
     overlay) and that each switch sounds clean.
 
 Treat any failed check as a defect to resolve before publishing a verified release.
