@@ -302,8 +302,9 @@ executable issue that a terminal run could not expose.
 ## Required before calling the release hardware-validated
 
 Basic setup, control readback, preset exchange and restoration below have been
-checked as described above. Listening, native controller navigation, game playback,
-headphone transitions, power use and suspend/resume remain to be checked:
+checked as described above, and I tested per-game sound with a real game. Longer
+listening, native controller navigation, headphone transitions, power use and
+suspend/resume remain to be checked:
 
 1. Record system versions, default output, active port and existing audio filters.
 2. Install the ZIP; verify that a stock system meets the reported tool requirements.
@@ -323,9 +324,8 @@ headphone transitions, power use and suspend/resume remain to be checked:
    continues on the output at the same volume, the default output is unchanged
    and no DeckyEQ process or sink remains.
 
-10. Per-game sound is not yet validated on hardware: start a game with its own sound,
-    leave the game, return to it, and suspend/resume while it runs. Check that
-    `Router.MainRunningApp` reports the right game (including non-Steam shortcuts and the
+10. Per-game sound works with a real game. Still to check: suspend/resume while the game
+    runs, that `Router.MainRunningApp` reports the right game (including non-Steam shortcuts and the
     overlay) and that each switch sounds clean.
 
 Treat any failed check as a defect to resolve before publishing a verified release.
