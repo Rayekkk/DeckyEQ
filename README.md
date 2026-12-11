@@ -17,6 +17,15 @@
 
 <p><img src="docs/screenshots/curve-editor.png" alt="Full-screen curve editor with the preset list and ten bands" width="100%"></p>
 
+<table>
+<tr>
+<td align="center" width="25%"><a href="docs/screenshots/overview.png"><img src="docs/screenshots/overview.png" alt="Main screen with status card, Enable EQ, Volume boost, Preset and the curve"></a><br><a href="docs/GUIDE.md#main-screen">Main screen</a></td>
+<td align="center" width="25%"><a href="docs/screenshots/equalizer.png"><img src="docs/screenshots/equalizer.png" alt="Equalizer page with the ten band sliders"></a><br><a href="docs/GUIDE.md#equalizer">Equalizer</a></td>
+<td align="center" width="25%"><a href="docs/screenshots/tone-more.png"><img src="docs/screenshots/tone-more.png" alt="Bass, Treble and Stereo width sliders"></a><br><a href="docs/GUIDE.md#main-screen">Bass, treble and width</a></td>
+<td align="center" width="25%"><a href="docs/screenshots/presets.png"><img src="docs/screenshots/presets.png" alt="Presets page with the Legion Go 2 preset"></a><br><a href="docs/GUIDE.md#presets">Presets</a></td>
+</tr>
+</table>
+
 ## Features
 
 - **[Curve editor](docs/GUIDE.md#curve-editor):** drag the dots with your finger or the controller, in the menu or full screen.
