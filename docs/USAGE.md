@@ -125,7 +125,7 @@ adjusted version.
 See [the exact settings and source notes](GO_S_PRESET.md). This is a Go S
 community tuning preset, not a measured calibration for Go 2.
 
-**Legion Go 2** is the owner's speaker tuning for the Legion Go 2, made by ear from the
+**Legion Go 2** is my speaker tuning for the Legion Go 2, made by ear from the
 Legion Go S preset: standard bands (31.5 Hz low shelf -3.5 dB, 63 Hz +1.5, 125/250 Hz +4.5,
 500 Hz -4, 1 kHz high shelf -4.5, 2 kHz -4, 4 kHz +1.5, 8/16 kHz +1), Bass +2.5 dB, Treble
 +1.5 dB, Stereo width 160% and Input level +8 dB. It is the only preset that also sets the

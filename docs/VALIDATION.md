@@ -1,7 +1,7 @@
 # Validation record
 
-Initial development and UI preview ran on Windows. After the user authorized
-installation, native verification and deployment ran on Legion Go 2 on 2026-09-07.
+Initial development and UI preview ran on Windows. Native verification and
+deployment ran on Legion Go 2 on 2026-09-07.
 
 The public release version is **1.0.0**. The 1.0.0, 1.1.0 and 1.1.1 numbers
 in the historical device records below identify internal development builds,
@@ -41,7 +41,7 @@ through Decky's installer (57 of 57 files match the ZIP).
 - A filter volume restored muted by WirePlumber is reset to 100% on start; the speakers'
   volume is left alone.
 - The filter killed under the plugin is rebuilt within 0.5 s; the default output is unchanged.
-- The owner chose DeckyEQ in Steam's output list and listened: the output switched back to the
+- I chose DeckyEQ in Steam's output list and listened: the output switched back to the
   speakers and played at the volume Steam showed.
 
 ## 1.1.1 development (2026-10-28): shared DeckyKit modules
@@ -62,7 +62,7 @@ Decky's installer from the working tree (55 of 55 files match the ZIP).
 - Update check answers `ok` (latest 1.1.0, uploaded by the release workflow).
 - Decky's log for DeckyEQ holds actions and audio state changes only; no warnings besides
   the deliberately refused edit. The panel renders (QAM screenshot).
-- The owner's settings were restored afterwards and compared with a copy taken before.
+- My settings were restored afterwards and compared with a copy taken before.
 
 ## 1.1.0 (released 2026-10-24)
 
@@ -100,9 +100,8 @@ Developer → Install Plugin from ZIP).
   and confirmed. CPU while playing: 2.1% of one core (1.8% before the stage);
   the volume boost (stage gain before the limiter) is covered by the DSP tests;
   idle remains 0% because the filter suspends with its output.
-- After the full adversarial audit (four independent reviewers: security,
-  backend, DSP, frontend) and a second independent re-audit, measured again on
-  the Legion Go 2: input level in the stage, limiter always on with a 25 ms hold
+- After a full audit (security, backend, DSP, frontend) and a second pass,
+  measured again on the Legion Go 2: input level in the stage, limiter always on with a 25 ms hold
   and a -1 dBFS ceiling, the fixed graph (three filters per band slot, so type
   and preset changes stay live; a one-filter-per-slot variant measured 1.0% CPU
   but let unequalized audio through on every type change and was reverted).
@@ -111,19 +110,19 @@ Developer → Install Plugin from ZIP).
   to a low shelf behaved as computed; a live fade to -96 dB reached -102 dBFS;
   all 195 controls read back and confirmed; CPU while playing 2.0% of one core.
   The plugin's start/stop fades and the B button were checked by ear in Game Mode.
-- Two-band limiter, after the user heard dips "on lower notes": at the user's
+- Two-band limiter, after I heard dips "on lower notes": at my
   +11.4 dB stage level a single wideband limiter ducked a steady 1 kHz tone by up
   to 7.8 dB on every 70 Hz bass hit; with the bass band (below 150 Hz) limited on
   its own 3 dB under the ceiling, by under 2.5 dB, the measurement's floor
   (tests/test_dsp.py keeps it under 3 dB). The automatic-headroom switch was
   removed: headroom is always on and changed only ~0.6 dB on the Go S preset.
-- Loudness, after the user found the post-audit build "twice as quiet as no EQ":
-  their Go S preset (+12 dB input, 200% width) in the removed "make room" mode
+- Loudness, after I found the post-audit build "twice as quiet as no EQ":
+  my Go S preset (+12 dB input, 200% width) in the removed "make room" mode
   ran the stage at -13.1 dB. With headroom limited to EQ boosts above +6 dB, a
   music-like test signal measured RMS -13.1 dBFS without EQ, -13.1 with Flat,
-  -8.5 with the factory Go S preset and -8.5 with the user's settings (stage
+  -8.5 with the factory Go S preset and -8.5 with my settings (stage
   level +11.4 dB), peaks at -1.0 dBFS throughout (Legion Go 2, float null sink).
-- Third full audit (four fresh reviewers) fixed and measured on the Legion Go 2:
+- Third full audit, fixed and measured on the Legion Go 2:
   the limiter's detector now sees peaks between samples (4x oversampled), so a
   12 kHz tone at 45 degrees with +6 dB boost, whose samples sat at -4.10 dBFS,
   peaked at -1.08 dBTP (8x-oversampled measurement); boosted bass THD 0.01% at
@@ -169,7 +168,7 @@ with the backend started directly (Decky installation of this build still pendin
   compressor/limiter) that filter-chain can load; noted for a possible limiter mode.
 
 Installed through Decky (`DeckyEQ 1.1.0 loaded ... audio=active`, also after a
-reboot) and checked by the user in Game Mode: the panel loads, enabling EQ shows
+reboot) and checked by me in Game Mode: the panel loads, enabling EQ shows
 **Live EQ**, Steam's output list shows **DeckyEQ** next to the speaker,
 bass and treble changes are audible, the auto-headroom note appears, and the
 volume buttons behave normally. Previous plugin kept as a backup on the device.
@@ -223,7 +222,7 @@ The symbolic-link test is skipped on Windows hosts without symlink creation
 privileges. It runs on a normal Linux development host.
 
 The audio protocol tests use fake responses. They verify control flow and failure
-handling. Native evidence from the later authorized device session follows.
+handling. Native evidence from the later device session follows.
 
 ## Development dropdown regression (internal build 1.1.1)
 
@@ -255,7 +254,7 @@ browser-only dropdown tests did not exercise the surrounding Decky lifecycle.
   the factory preset, enabled an attenuated copy, read back the real controls,
   changed filter type without changing the graph serial, and confirmed full
   hardware volume. After setting different left/right virtual volumes, disabling
-  EQ transferred both values correctly to hardware. The user's original draft,
+  EQ transferred both values correctly to hardware. My original draft,
   library, selection, disabled state and volume were then restored.
 - Earlier RPC verification saved, exported and imported the Go S preset; all
   numeric values and filter types survived the round trip exactly.
