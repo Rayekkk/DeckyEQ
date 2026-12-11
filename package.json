@@ -64,6 +64,7 @@
       "scripts",
       "rollup.config.js",
       "tsconfig.json",
+      "docs/GUIDE.md",
       "docs/USAGE.md",
       "docs/VALIDATION.md",
       "docs/GO_S_PRESET.md"
