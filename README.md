@@ -11,7 +11,7 @@
 
 **A live 10-band equalizer for SteamOS handhelds, in the Steam overlay.** It works on everything your console plays, while you listen. The volume slider, the volume buttons and Steam's output choice keep working as before.
 
-[Features](#features) · [Requirements](#requirements) · [Installation](#installation) · [Quick start](#quick-start) · [Common problems](#common-problems) · **[Full guide](docs/GUIDE.md)**
+[Features](#features) · [Requirements](#requirements) · [Installation](#installation) · [Quick start](#quick-start) · [Common problems](#common-problems) · [Documentation](#documentation)
 
 </div>
 
@@ -28,14 +28,21 @@
 
 ## Features
 
-- **[Curve editor](docs/GUIDE.md#curve-editor):** drag the dots with your finger or the controller, in the menu or full screen.
-- **[Ten bands or five sliders](docs/GUIDE.md#equalizer):** from deep bass to treble, as detailed as you like.
-- **[Quick controls](docs/GUIDE.md#main-screen):** bass, treble, stereo width and a volume boost of up to 12 dB.
-- **[Presets](docs/GUIDE.md#presets):** five built in, up to 64 of your own, with import and export.
-- **[A sound per game](docs/GUIDE.md#per-game-sound):** it comes back whenever that game runs.
-- **[Speakers only](docs/GUIDE.md#output):** leaves headphones, HDMI and Bluetooth untouched.
+| Feature | What you can do |
+|---|---|
+| **[Curve editor](docs/GUIDE.md#curve-editor)** | Drag the dots of the curve with your finger or the controller, in the menu or full screen |
+| **[Equalizer](docs/GUIDE.md#equalizer)** | Set ten bands from deep bass to treble, or use **Five sliders** that each move two neighbouring bands |
+| **[Quick controls](docs/GUIDE.md#main-screen)** | Set **Bass**, **Treble** and **Stereo width**, and raise the level with **Volume boost** by up to 12 dB |
+| **[Presets](docs/GUIDE.md#presets)** | Start from five built-in sounds, save up to 64 of your own, and import or export them as files |
+| **[Per-game sound](docs/GUIDE.md#per-game-sound)** | Give a game its own sound that comes back whenever it runs |
+| **[Output](docs/GUIDE.md#output)** | Choose the output that gets EQ. **Speakers only** leaves headphones, HDMI and Bluetooth untouched |
 
-A limiter always guards the output, so a boost turns loud peaks down smoothly instead of crackling.
+It uses the audio system already in SteamOS (PipeWire), so there is nothing extra to install, and your edits are kept
+when you close the menu or restart Decky.
+
+**Safety:** a limiter always holds the output at -1 dBFS, so a boost turns loud peaks down instead of crackling. It
+prevents clipping, not speaker overload at high volume. If the filter stops, playback goes on directly at your volume,
+and uninstalling brings the sound back to normal at the same volume.
 
 ## Requirements
 
@@ -91,6 +98,18 @@ Plugins from the official store stay installed, but get no update offers while t
 | The sound is squashed or pumps | Lower **Volume boost** or **Input level** |
 
 More answers are in the [full guide](docs/GUIDE.md#troubleshooting). Still stuck? [Open an issue](https://github.com/Rayekkk/DeckyEQ/issues) with your device, SteamOS version and plugin version.
+
+## Documentation
+
+- [Guide](docs/GUIDE.md): every screen and option, [troubleshooting](docs/GUIDE.md#troubleshooting) and
+  [what was tested](docs/GUIDE.md#what-was-tested)
+- [Updates](docs/GUIDE.md#updates): how releases are checked, and [updating from 1.0](docs/GUIDE.md#updating-from-10)
+- [How it works](docs/GUIDE.md#how-it-works): the smart filter, the limiter and headroom
+- [Usage and implementation guide](docs/USAGE.md): filter ranges, preset files, output recovery, code layout and releases
+- [Validation record](docs/VALIDATION.md): device checks and measurements for each version;
+  [Legion Go S preset](docs/GO_S_PRESET.md): where the community preset comes from and how it was checked;
+  [changelog](CHANGELOG.md)
+- [Building from source](docs/GUIDE.md#development)
 
 ## AI disclosure
 
