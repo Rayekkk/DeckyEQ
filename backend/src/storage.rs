@@ -1,0 +1,392 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2026 Rayek
+
+//! Private settings on dk::fs and explicit, bounded preset file exchange inside the home folder (DeckyEQ 1.x
+//! `deckyeq/storage.py`).
+
+use std::path::{Component, Path, PathBuf};
+
+use dk::Error;
+use dk::fs::{Content, Json, Status, WriteOptions};
+use serde_json::Value;
+
+use crate::model::{MAX_IMPORT_BYTES, eq_error, initial_state, portable_state, validate_state};
+use crate::py;
+
+/// 64 presets and 200 game sounds stay under 1 MiB.
+pub const MAX_SETTINGS_BYTES: usize = 4 * 1024 * 1024;
+/// DeckyEQ 1.0-1.1: the previous good settings.
+const LEGACY_BACKUP: &str = "settings.last-good.json";
+const RECOVERED: &str = "Recovered the last good settings. Check your most recent edits.";
+
+/// `os.path.abspath(path)`: absolute, `.` and `..` resolved by name.
+fn abspath(path: &Path) -> PathBuf {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn is_symlink(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// `safe_directory(path)`: only the plugin's own folder must not be a link (links above it are the system's or the
+/// user's choice); made 0700, its missing parents with the default mode, as `Path.mkdir(parents=True)` does.
+pub fn safe_directory(path: &Path) -> Result<PathBuf, Error> {
+    let path = abspath(path);
+    if is_symlink(&path) {
+        return Err(eq_error(
+            "A settings or export directory is a symbolic link.",
+        ));
+    }
+    for part in path.ancestors() {
+        if part.exists() && !part.is_dir() {
+            return Err(eq_error("A directory path points to a file."));
+        }
+    }
+    make_dirs(&path)?;
+    Ok(path)
+}
+
+fn make_dirs(path: &Path) -> Result<(), Error> {
+    if path.is_dir() {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        make_dirs_default(parent)?;
+    }
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    match builder.create(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && path.is_dir() => Ok(()),
+        other => Ok(other?),
+    }
+}
+
+fn make_dirs_default(path: &Path) -> Result<(), Error> {
+    if path.is_dir() {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        make_dirs_default(parent)?;
+    }
+    match std::fs::create_dir(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && path.is_dir() => Ok(()),
+        other => Ok(other?),
+    }
+}
+
+/// `atomic_json(path, value)`: a private JSON file with no last-good copy (the filter's config, the 1.0 journal).
+pub fn atomic_json(path: &Path, value: &Value) -> Result<(), Error> {
+    safe_directory(path.parent().unwrap_or(Path::new("/")))?;
+    let text = format!("{}\n", dk::json::dumps(value, Some(2)));
+    let options = WriteOptions {
+        mode: Some(0o600),
+        no_links: Some(true),
+        ..Default::default()
+    };
+    dk::fs::write_atomic(path, Content::Bytes(text.as_bytes()), &options)?;
+    Ok(())
+}
+
+fn settings_options(validate: &dyn Fn(&Value) -> Result<(), String>) -> Json<'_> {
+    Json {
+        limit: MAX_SETTINGS_BYTES,
+        validate: Some(validate),
+        no_links: Some(true),
+        ..Default::default()
+    }
+}
+
+fn check(value: &Value) -> Result<(), String> {
+    validate_state(value)
+        .map(|_| ())
+        .map_err(|e| e.message().to_owned())
+}
+
+/// The settings file and its last-good copy.
+pub struct Store {
+    pub path: PathBuf,
+    backup: PathBuf,
+    /// Shown in the panel until the next save.
+    pub warning: Option<String>,
+}
+
+impl Store {
+    pub fn new(directory: &Path) -> Result<Self, Error> {
+        let directory = safe_directory(directory)?;
+        let path = directory.join("settings.json");
+        let mut backup = path.clone().into_os_string();
+        backup.push(dk::fs::LAST_GOOD);
+        let backup = PathBuf::from(backup);
+        let legacy = directory.join(LEGACY_BACKUP);
+        if legacy.is_file() && !is_symlink(&legacy) && std::fs::symlink_metadata(&backup).is_err() {
+            // One save behind, so a recovery from it still asks the user to check their latest edits.
+            let _ = std::fs::rename(&legacy, &backup);
+        }
+        Ok(Self {
+            path,
+            backup,
+            warning: None,
+        })
+    }
+
+    pub fn load(&mut self) -> Result<Value, Error> {
+        let loaded = match dk::fs::load_json(&self.path, Value::Null, &settings_options(&check)) {
+            Ok(loaded) => loaded,
+            Err(e) if e.is_os() => {
+                // E.g. no permission: start from the last good copy without writing anything, as 1.1 did.
+                let unreadable =
+                    || eq_error("Settings could not be read. Existing files were preserved.");
+                let saved = dk::fs::read_bytes(&self.backup, MAX_SETTINGS_BYTES, Some(true))
+                    .and_then(|data| dk::json::parse(&data, Some(&check)))
+                    .map_err(|_| unreadable())?;
+                self.warning = Some(RECOVERED.into());
+                return validate_state(&saved);
+            }
+            Err(e) => return Err(e),
+        };
+        match loaded.status {
+            Status::Missing => Ok(initial_state()),
+            Status::Lost => Err(eq_error(
+                "Settings could not be read. Existing files were preserved; restore a valid backup before editing.",
+            )),
+            status => {
+                if status == Status::Recovered {
+                    self.warning = Some(RECOVERED.into());
+                }
+                // As validated: settings from 1.0 come back in the current format.
+                validate_state(&loaded.value)
+            }
+        }
+    }
+
+    pub fn save(&self, state: &Value) -> Result<(), Error> {
+        let state = validate_state(state)?;
+        // The file, then its last-good copy; a failed write never changes live state. No path in the message.
+        dk::fs::write_json(
+            &self.path,
+            &portable_state(&state),
+            &settings_options(&check),
+        )
+        .map(|_| ())
+        .map_err(|_| eq_error("Settings could not be saved. Check free space."))
+    }
+}
+
+/// Preset files the user imports and exports, inside the home folder.
+#[derive(Clone)]
+pub struct PresetFiles {
+    pub home: PathBuf,
+    pub default_directory: PathBuf,
+}
+
+/// `Path(path).resolve()` (not strict): every link followed.
+fn resolve(path: &Path) -> PathBuf {
+    dk::fs::realpath(&abspath(path))
+}
+
+/// `PurePath.relative_to`: whether `path` is `base` or below it, component by component.
+fn below(path: &Path, base: &Path) -> bool {
+    path.starts_with(base)
+}
+
+/// `PurePosixPath(path).parents` with the path itself first (`..` kept, as pathlib keeps it).
+fn lexical_chain(raw: &str) -> Vec<PathBuf> {
+    let parts: Vec<&str> = raw
+        .split('/')
+        .filter(|p| !p.is_empty() && *p != ".")
+        .collect();
+    let mut chain = vec![];
+    for n in (0..=parts.len()).rev() {
+        chain.push(PathBuf::from(format!("/{}", parts[..n].join("/"))));
+    }
+    chain
+}
+
+impl PresetFiles {
+    pub fn new(home: &Path) -> Self {
+        let home = resolve(home);
+        let default_directory = home.join("Documents").join("DeckyEQ");
+        Self {
+            home,
+            default_directory,
+        }
+    }
+
+    fn inside_home(&self, path: Option<&Value>) -> Result<PathBuf, Error> {
+        let raw = match path {
+            Some(Value::String(p)) if !p.is_empty() && p.chars().count() <= 4096 => p,
+            _ => return Err(eq_error("Choose a path in your home directory.")),
+        };
+        if !raw.starts_with('/') {
+            return Err(eq_error("An absolute file path is required."));
+        }
+        if raw.contains('\0') {
+            return Err(Error::new("ValueError", "embedded null byte")); // os.lstat's own error: a bug report
+        }
+        let candidate = resolve(Path::new(raw));
+        if !below(&candidate, &self.home) {
+            return Err(eq_error("Choose a path inside your home directory."));
+        }
+        for part in lexical_chain(raw) {
+            // Links inside the home folder are refused; links above it (such as /home itself) are not.
+            if is_symlink(&part)
+                && part
+                    .parent()
+                    .is_some_and(|p| below(&resolve(p), &self.home))
+            {
+                return Err(eq_error(
+                    "Symbolic link paths are not supported for preset exchange.",
+                ));
+            }
+        }
+        Ok(candidate)
+    }
+
+    /// `read(path)`: the text of a preset file. Short messages without the path, which names the user.
+    pub fn read(&self, path: Option<&Value>) -> Result<String, Error> {
+        let path = self.inside_home(path)?;
+        let suffix = suffix(&path);
+        if suffix.to_lowercase() != ".json" {
+            return Err(eq_error("Choose a .json preset file."));
+        }
+        let raw = dk::fs::read_bytes(&path, MAX_IMPORT_BYTES, Some(true)).map_err(|e| {
+            match e.name() {
+                "FileNotFoundError" | "NotADirectoryError" => {
+                    eq_error("That file is no longer there. Choose another one.")
+                }
+                dk::fs::UNSAFE_PATH => eq_error("Choose a regular preset file."),
+                _ if e.is_os() => eq_error("That file cannot be read. Choose another one."),
+                _ => eq_error(format!(
+                    "Preset files must be no larger than {} KiB.",
+                    MAX_IMPORT_BYTES / 1024
+                )),
+            }
+        })?;
+        let raw = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
+        String::from_utf8(raw.to_vec()).map_err(|_| eq_error("Preset files must use UTF-8 text."))
+    }
+
+    /// `write(document, title, directory)`: a new file (never replacing one) in the folder, its path.
+    pub fn write(
+        &self,
+        document: &Value,
+        title: &str,
+        directory: Option<&Value>,
+    ) -> Result<String, Error> {
+        let fallback = Value::String(self.default_directory.to_string_lossy().into_owned());
+        let directory = directory.filter(|d| py::truthy(d)).unwrap_or(&fallback);
+        let folder = self.inside_home(Some(directory))?;
+        let slug = slug(title);
+        let payload = format!("{}\n", dk::json::dumps(document, Some(2)));
+        let cannot = || eq_error("Cannot save there. Choose another folder.");
+        safe_directory(&folder).map_err(|e| if e.is_os() { cannot() } else { e })?;
+        for index in 1..=1000 {
+            let name = if index == 1 {
+                format!("{slug}.json")
+            } else {
+                format!("{slug}-{index}.json")
+            };
+            let path = folder.join(name);
+            match create_new(&path, payload.as_bytes()) {
+                Ok(()) => return Ok(path.to_string_lossy().into_owned()),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(_) => return Err(cannot()),
+            }
+        }
+        Err(eq_error(
+            "Too many exports with this name. Choose another folder.",
+        ))
+    }
+}
+
+/// `Path.suffix` (Python 3.14): from the last dot of the name, unless the name starts with its only dot.
+fn suffix(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    match name.rfind('.') {
+        Some(0) | None => String::new(),
+        Some(i) => name[i..].to_owned(),
+    }
+}
+
+/// `re.sub(r"[^A-Za-z0-9_-]+", "-", title).strip("-")[:60] or "preset"`.
+fn slug(title: &str) -> String {
+    let mut out = String::new();
+    let mut run = false;
+    for c in title.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+            out.push(c);
+            run = false;
+        } else if !run {
+            out.push('-');
+            run = true;
+        }
+    }
+    let slug = py::head(out.trim_matches('-'), 60).to_owned();
+    if slug.is_empty() {
+        "preset".into()
+    } else {
+        slug
+    }
+}
+
+/// O_EXCL and O_NOFOLLOW, 0600: an export never replaces a file; written and synced, removed when that fails.
+fn create_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(nix::libc::O_NOFOLLOW);
+    }
+    let mut file = options.open(path)?;
+    let written = file
+        .write_all(data)
+        .and_then(|()| file.flush())
+        .and_then(|()| file.sync_all());
+    if written.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    written
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_and_slugs_as_python() {
+        assert_eq!(slug("My  preset: Ünïcode!"), "My-preset-n-code");
+        assert_eq!(slug("***"), "preset");
+        assert_eq!(suffix(Path::new("/a/b.JSON")), ".JSON");
+        assert_eq!(suffix(Path::new("/a/.json")), "");
+        assert_eq!(suffix(Path::new("/a/b.")), ".");
+        assert_eq!(
+            lexical_chain("/home/deck/../x"),
+            [
+                "/home/deck/../x",
+                "/home/deck/..",
+                "/home/deck",
+                "/home",
+                "/"
+            ]
+            .map(PathBuf::from)
+        );
+    }
+}

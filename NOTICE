@@ -2,8 +2,18 @@ DeckyEQ is an independent Decky Loader plugin by Rayek.
 
 The release checker, verified ZIP downloader and update interface are adapted
 from Rayekkk/SpotiDeck and Rayekkk/LegionGo2Companion, under BSD-3-Clause; the
-dk_*.py modules are shared with the author's other Decky plugins.
+dk crate is shared with the author's other Decky plugins.
 Copyright (c) 2026 Rayek. See LICENSE.
+
+The plugin code (backend/ except backend/drl-plugin, src/, native/, scripts/) is
+licensed under the BSD 3-Clause License, see LICENSE. main.py and
+backend/drl-plugin are the drl-plugin crate of DeckyReloaded (Copyright (c) 2026
+DeckyReloaded contributors), licensed under MIT OR Apache-2.0; its licence texts
+are in third_party/rust/THIRD-PARTY-LICENSES.txt.
+
+The backend program (bin/backend-x86_64) is built from backend/ and statically
+links Rust crates, the Rust standard library and musl; their licences are in
+third_party/rust/THIRD-PARTY-LICENSES.txt.
 
 The production JavaScript bundle incorporates @decky/api 1.2.0, licensed under
 LGPL-2.1. Its license and the complete installed package source are included in

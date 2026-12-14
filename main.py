@@ -1,145 +1,150 @@
-"""Decky entry point. The reusable EQ engine lives entirely in deckyeq/.
-
-Every RPC answers {ok, error?, state?, ...} (DeckyKit D2, dk_rpc): `state` is Service.snapshot()."""
-from __future__ import annotations
-
+# The main.py of a plugin whose backend is in Rust (drl-plugin). Copy it unchanged next to plugin.json.
+#
+# DeckyReloaded never runs this file: it runs the program named in plugin.json ("decky_reloaded": {"backend": {...}})
+# itself. Decky Loader imports it, and it runs that program for this device's processor, passes the panel's calls and
+# the program's events between them, and tells it when the plugin stops or is uninstalled.
 import asyncio
+import itertools
+import json
 import os
+import platform
 import sys
-from pathlib import Path
+import tempfile
 
 import decky
 
-PLUGIN_DIR = Path(__file__).resolve().parent
-if str(PLUGIN_DIR) not in sys.path:
-    sys.path.insert(0, str(PLUGIN_DIR))
+HERE = os.path.dirname(os.path.abspath(__file__))
+RESTART_CODE = 75  # the program asks to be started again
 
-import dk_rpc  # noqa: E402
-import dk_update  # noqa: E402
-from deckyeq.model import EQError  # noqa: E402
-from deckyeq.runtime import Runtime  # noqa: E402
-from deckyeq.service import VERSION, Service  # noqa: E402
-from deckyeq.storage import PresetFiles, Store  # noqa: E402
 
-REPOSITORY = "Rayekkk/DeckyEQ"
-STARTING = "DeckyEQ is still starting. Try again."
-dk_rpc.end_listener_at_eof(decky)  # else Decky 3.3.1 may SIGKILL a stop (DeckyKit DECKY-PITFALLS §1)
-# No ready event here: Decky may start _main again on the same instance, so each start has its own gate (_wait).
-rpc = dk_rpc.boundary(decky.logger)
+def _park_at_socket_eof():
+    # Decky's plugin socket spins at EOF, so _unload and _uninstall do not run before its SIGKILL
+    # (SteamDeckHomebrew/decky-loader#975): wait there instead. Does nothing when Decky renames the reader.
+    module = sys.modules.get("decky_loader.localplatform.localsocket")
+    read = getattr(getattr(module, "UnixSocket", None), "_read_single_line", None)
+    if read is None:
+        return
+
+    async def read_or_park(self, reader):
+        line = await read(self, reader)
+        if not line and reader.at_eof():
+            await asyncio.get_running_loop().create_future()
+        return line
+
+    module.UnixSocket._read_single_line = read_or_park
+
+
+_park_at_socket_eof()
+
+
+def _program():
+    with open(os.path.join(HERE, "plugin.json"), encoding="utf-8") as f:
+        backends = json.load(f)["decky_reloaded"]["backend"]
+    path = backends.get(platform.machine())
+    if path is None:
+        raise RuntimeError(f"this plugin has no backend for {platform.machine()}")
+    path = os.path.join(HERE, path)
+    if not os.access(path, os.X_OK):  # a loader that did not set the plugin's modes
+        os.chmod(path, os.stat(path).st_mode | 0o100)
+    return path
+
+
+def _decky_plugin():
+    # Decky's SandboxedPlugin, which decky.emit closes over: it knows whether the stop is an uninstall
+    for cell in getattr(getattr(decky, "emit", None), "__closure__", None) or ():
+        try:
+            if hasattr(cell.cell_contents, "uninstalling"):
+                return cell.cell_contents
+        except ValueError:  # an empty cell
+            continue
+    return None
 
 
 class Plugin:
-    async def _main(self):
-        if getattr(self, "_main_lock", None) is None:
-            self._main_lock = asyncio.Lock()
-        # A second start waits for the first, then closes its service, so two never run side by side.
-        async with self._main_lock:
-            await self._start()
-
-    async def _start(self):
+    def __init__(self):
+        self._writer = None
         self._ready = asyncio.Event()
-        previous, self._service = getattr(self, "_service", None), None
-        self._previous = previous  # Until it has closed, an unload must still end it.
-        self._startup_error = None
-        try:
-            previous_updates = getattr(self, "_updates", None)
-            if previous_updates:
-                previous_updates.close()
-            home = getattr(decky, "DECKY_USER_HOME", None) or str(Path.home())
-            # Installed 1.0 and 1.1 updaters accept only what this one also requires: the release workflow's
-            # asset of a plugin that never asks for root.
-            self._updates = dk_update.Updates(
-                repo=REPOSITORY, folder="DeckyEQ", plugin_name="DeckyEQ", package_name="deckyeq",
-                current=os.environ.get("DECKY_PLUGIN_VERSION") or VERSION, home=home, logger=decky.logger,
-                required=(*dk_update.REQUIRED, "bin/deckyeq_dsp.so"), flags=[], uploader="github-actions[bot]")
-            if previous:
-                await previous.close()  # Started again on this instance: the old filter and monitor go first.
-            self._previous = None
-            if hasattr(os, "geteuid") and os.geteuid() == 0:
-                # Settings and presets written as root would lock the user out of them later.
-                raise RuntimeError("DeckyEQ must not run as root. Reinstall it so Decky starts it as your user.")
-            settings = Path(decky.DECKY_PLUGIN_SETTINGS_DIR)
-            runtime_dir = Path(getattr(decky, "DECKY_PLUGIN_RUNTIME_DIR", None) or str(settings / "runtime"))
-            runtime = Runtime(runtime_dir)
-            try:
-                # Settle a DeckyEQ 1.0 crash journal even if the settings cannot be loaded.
-                await runtime.recover()
-            except Exception:
-                decky.logger.exception("DeckyEQ audio recovery failed")
-            files = PresetFiles(home)
-            if getattr(self, "_unloading", False):
-                self._startup_error = "DeckyEQ is unloading."  # RPCs say so instead of failing on no service.
-                return  # Decky unloaded us during recovery: start no audio.
-            self._service = Service(Store(settings), runtime, files, decky.logger)
-            await self._service.start()
-            if getattr(self, "_unloading", False):
-                await self._service.close()  # Decky unloaded us while we were starting.
+        self._pending = {}
+        self._ids = itertools.count()
+        self._socket = os.path.join(tempfile.mkdtemp(prefix="drl-plugin-"), "backend.sock")
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+
+        async def call(*args):
+            return await self._send({"method": name, "args": list(args)})
+
+        return call
+
+    async def _send(self, message):
+        await asyncio.wait_for(self._ready.wait(), 10)
+        key = str(next(self._ids))
+        reply = asyncio.get_running_loop().create_future()
+        self._pending[key] = reply
+        self._writer.write(json.dumps({**message, "id": key}).encode() + b"\n")
+        await self._writer.drain()
+        return await reply
+
+    async def _main(self):
+        program = _program()
+        while True:
+            env = {**os.environ, "DRL_PLUGIN_SOCKET": self._socket}
+            if getattr(decky, "DECKY_PLUGIN_LOG", None):
+                env["DRL_PLUGIN_LOG"] = decky.DECKY_PLUGIN_LOG  # one log for both
+            process = await asyncio.create_subprocess_exec(program, env=env)
+            reader = await self._connect(process)
+            if reader is not None:
+                await self._relay(reader)
+            code = await process.wait()
+            self._ready.clear()
+            for reply in self._pending.values():
+                reply.set_exception(RuntimeError("the plugin's backend stopped"))
+            self._pending.clear()
+            if code != RESTART_CODE:
+                decky.logger.error(f"the backend ended with {code}")
                 return
-            decky.logger.info("DeckyEQ %s loaded pid=%s uid=%s audio=%s", VERSION, os.getpid(),
-                              getattr(os, "getuid", lambda: -1)(), self._service.phase)
-        except Exception as exc:
-            # Shown in the panel: DeckyEQ's own messages name no path; any other error (an OSError holds one) its type.
-            known = isinstance(exc, (EQError, RuntimeError))
-            self._startup_error = str(exc) if known else f"DeckyEQ could not start ({type(exc).__name__}). Details are in the Decky log."
-            decky.logger.exception("DeckyEQ startup failed")
-        finally:
-            self._ready.set()
 
-    async def _wait(self):
-        """(service, None) once started, else (None, refusal); a refusal with `starting` asks to try again soon."""
-        # Decky can receive a frontend RPC before scheduling _main.
-        for _ in range(100):
-            if hasattr(self, "_ready"):
-                try:
-                    await asyncio.wait_for(self._ready.wait(), 30)
-                except asyncio.TimeoutError:
-                    break
-                if self._startup_error:
-                    return None, dk_rpc.fail(self._startup_error)
-                if self._service is None:  # A second _main began meanwhile and is starting a new one.
-                    break
-                return self._service, None
-            await asyncio.sleep(0.05)
-        return None, dk_rpc.fail(STARTING, starting=True)
+    async def _connect(self, process):
+        for _ in range(200):
+            if process.returncode is not None:
+                return None
+            try:
+                reader, self._writer = await asyncio.open_unix_connection(self._socket)
+                self._ready.set()
+                return reader
+            except (FileNotFoundError, ConnectionRefusedError):
+                await asyncio.sleep(0.05)
+        return None
 
-    @rpc
-    async def get_status(self):
-        service, refusal = await self._wait()
-        return refusal or dk_rpc.ok(await service.status())
+    async def _relay(self, reader):
+        while line := await reader.readline():
+            message = json.loads(line)
+            if message.get("type") == 1:
+                reply = self._pending.pop(message["id"], None)
+                if reply is None:
+                    continue
+                if message["success"]:
+                    reply.set_result(message["res"])
+                else:
+                    reply.set_exception(RuntimeError(message["res"]))
+            elif message.get("type") == 2:
+                await decky.emit(message["event"], *message["args"])
 
-    @rpc
-    async def perform(self, action, payload, revision):
-        service, refusal = await self._wait()
-        return refusal or await service.action(action, payload, revision)
-
-    @rpc
-    async def set_game(self, appid, name):
-        service, refusal = await self._wait()
-        return refusal or await service.set_game(appid, name)
-
-    @rpc
-    async def updates_check(self):
-        updates = getattr(self, "_updates", None)
-        if updates is None:
-            return dk_rpc.fail(STARTING, current_version="", update_available=False, download_available=False)
-        return await asyncio.to_thread(updates.check, True)  # The panel checks only when asked to.
-
-    @rpc
-    async def updates_download(self, expected_version):
-        updates = getattr(self, "_updates", None)
-        if updates is None:
-            return dk_rpc.fail(STARTING)
-        return await asyncio.to_thread(updates.download, expected_version)
+    async def _lifecycle(self, step):
+        if self._ready.is_set():
+            try:
+                await asyncio.wait_for(self._send({"lifecycle": step}), 4)  # Decky kills the plugin after 5 s
+            except Exception as e:
+                decky.logger.error(f"the backend's {step} step: {e}")
 
     async def _unload(self):
-        self._unloading = True
-        updates = getattr(self, "_updates", None)
-        if updates:
-            updates.close()
-        for service in (getattr(self, "_service", None), getattr(self, "_previous", None)):
-            if service:
-                service.abandon()  # Never await here: Decky 3.3 starves the loop once it closed our socket.
+        # the program ends when this process does and the connection closes, after _uninstall if that comes. It
+        # learns of an uninstall first, so it still runs that step if Decky kills this process during the unload step.
+        plugin = _decky_plugin()
+        if self._ready.is_set() and plugin is not None and plugin.uninstalling:
+            self._writer.write(b'{"uninstall": true}\n')
+        await self._lifecycle("unload")
 
     async def _uninstall(self):
-        # Decky runs this on every update too: end the audio like _unload; settings and presets stay.
-        await self._unload()
+        await self._lifecycle("uninstall")

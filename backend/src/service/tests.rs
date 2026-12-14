@@ -1,0 +1,149 @@
+// Ported from DeckyEQ 1.x tests/test_contract.py; tests/diff replays the actions against 1.2.0.
+use super::*;
+use crate::py::Scratch;
+
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    tokio::task::LocalSet::new().block_on(&runtime, future)
+}
+
+/// A service whose audio session lists a speaker and a headset; EQ stays off, so no tool runs.
+fn service(dir: &std::path::Path) -> Rc<Service> {
+    let mut runtime = Runtime::new(&dir.join("runtime"), dir).unwrap();
+    runtime.supported = true;
+    runtime.reason = None;
+    *runtime.fake.borrow_mut() = Some(Rc::new(|tool: &str, _: &[String]| {
+        panic!("{tool} must not run")
+    }));
+    runtime.set_outputs_for_tests(
+        json!([{"name": "alsa_output.speakers", "description": "Speakers", "speaker": true, "port": "analog-output-speaker"},
+               {"name": "bluez_output.headset", "description": "Bluetooth", "speaker": false, "port": ""}]),
+        "alsa_output.speakers",
+    );
+    let files = PresetFiles::new(&dir.join("home"));
+    Service::new(
+        Store::new(&dir.join("settings")).unwrap(),
+        Rc::new(runtime),
+        files,
+        "0.0.0".into(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_frontend_fixture_is_the_backend_snapshot() {
+    let dir = Scratch::new();
+    let service = service(dir.path());
+    let snapshot = block_on(async {
+        let mut eq = flat_eq();
+        eq["bands"][0]["type"] = json!("lowshelf");
+        eq["bands"][0]["gain"] = json!(-3);
+        let ok = |answer: Value| assert_eq!(answer["ok"], json!(true), "{answer}");
+        ok(service
+            .action(&json!("edit"), &json!({"eq": eq}), &json!(0))
+            .await
+            .unwrap());
+        ok(service
+            .action(&json!("save_as"), &json!({"name": "Warm"}), &json!(1))
+            .await
+            .unwrap());
+        ok(service
+            .action(&json!("select"), &json!({"id": "flat"}), &json!(2))
+            .await
+            .unwrap());
+        ok(service
+            .set_game(&json!("1145360"), &json!("Hades"))
+            .await
+            .unwrap());
+        ok(service
+            .action(
+                &json!("own_sound"),
+                &json!({"enabled": true, "appid": "1145360"}),
+                &json!(3),
+            )
+            .await
+            .unwrap());
+        service.snapshot()
+    });
+    let id = snapshot["presets"][5]["id"].as_str().unwrap().to_owned();
+    let mut snapshot: Value =
+        serde_json::from_str(&snapshot.to_string().replace(&id, &"0".repeat(32))).unwrap();
+    snapshot["home"] = json!("/home/deck");
+    snapshot["export_directory"] = json!("/home/deck/Documents/DeckyEQ");
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/snapshot.json")).unwrap();
+    assert_eq!(snapshot, fixture);
+}
+
+#[test]
+fn stale_revisions_unknown_actions_and_bad_payloads_are_refused() {
+    let dir = Scratch::new();
+    let service = service(dir.path());
+    block_on(async {
+        let refused = |answer: Value, text: &str| {
+            assert_eq!(answer["ok"], json!(false));
+            assert_eq!(answer["error"], json!(text), "{answer}");
+        };
+        refused(
+            service
+                .action(&json!("reset"), &json!({}), &json!(5))
+                .await
+                .unwrap(),
+            "Settings changed meanwhile. Check them and try again.",
+        );
+        refused(
+            service
+                .action(&json!("nope"), &json!({}), &json!(0))
+                .await
+                .unwrap(),
+            "Unknown DeckyEQ action.",
+        );
+        refused(
+            service
+                .action(&json!("reset"), &json!([]), &json!(0))
+                .await
+                .unwrap(),
+            "Invalid request.",
+        );
+        refused(
+            service
+                .action(&json!("save"), &json!({}), &json!(0))
+                .await
+                .unwrap(),
+            "Built-in presets are read-only. Use Save as new… to keep your changes.",
+        );
+        refused(
+            service
+                .action(&json!(["edit"]), &json!({}), &json!(0))
+                .await
+                .unwrap(),
+            "Unexpected error (TypeError). Details are in the Decky log.",
+        );
+        refused(
+            service.set_game(&json!("12x"), &Value::Null).await.unwrap(),
+            "Invalid game.",
+        );
+    });
+}
+
+#[test]
+fn handled_actions_match_the_panel() {
+    // Built in, so the Linux tests (run in WSL from a Windows build) read them too; about.tsx's controller.run("check" |
+    // "download") is not a backend action.
+    let code = [
+        include_str!("../../../src/App.tsx"),
+        include_str!("../../../src/controller.ts"),
+        include_str!("../../../src/curve.tsx"),
+        include_str!("../../../src/editor.tsx"),
+        include_str!("../../../src/index.tsx"),
+        include_str!("../../../src/shared.tsx"),
+        include_str!("../../../src/ui.tsx"),
+    ]
+    .concat();
+    for name in HANDLERS.iter().chain(&["refresh", "export"]) {
+        assert!(code.contains(&format!("\"{name}\"")), "{name}");
+    }
+}

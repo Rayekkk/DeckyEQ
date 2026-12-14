@@ -1,6 +1,6 @@
 {
   "name": "deckyeq",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Rayekkk/DeckyEQ.git"
@@ -11,16 +11,17 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "build": "rollup -c && node scripts/check-build.mjs",
+    "build": "rollup -c && node scripts/check-build.mjs && bash scripts/build-backend.sh",
     "watch": "rollup -c -w",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "build:native": "python scripts/build_native.py",
     "package": "npm run build:native && node scripts/package.mjs",
     "test:backend": "python -W error -m unittest discover -s tests -p \"test_*.py\"",
+    "test:rust": "bash scripts/check-rust.sh",
     "test:frontend": "vitest run",
     "test": "python scripts/run_tests.py",
     "dev": "vite --host 127.0.0.1",
-    "check": "npm run typecheck && npm run build:native && npm test && npm run test:frontend && npm run build && npm run package"
+    "check": "npm run typecheck && npm run build:native && npm test && npm run test:rust && npm run test:frontend && npm run build && npm run package"
   },
   "devDependencies": {
     "@decky/api": "^1.2.0",
@@ -46,9 +47,9 @@
   "decky": {
     "files": [
       "main.py",
-      "dk_*.py",
-      "deckyeq",
+      "deckyeq/limits.json",
       "bin/deckyeq_dsp.so",
+      "bin/backend-x86_64",
       "presets",
       "schemas",
       "plugin.json",

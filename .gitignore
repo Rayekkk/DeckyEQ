@@ -12,3 +12,7 @@ preview-dist/
 
 # Built native audio stage
 bin/
+backend/target/
+
+# Cases of tests/diff, written by tests/diff/fixtures.py
+tests/diff/build/
