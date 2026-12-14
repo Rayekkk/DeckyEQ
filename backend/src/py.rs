@@ -6,7 +6,7 @@
 
 use serde_json::Value;
 
-use crate::unicode_tables::{BLANK_MARKS, CASEFOLD, CONTROL_FORMAT, DISGUISING, SPACE};
+use crate::unicode_tables::{BLANK_MARKS, CASEFOLD, CONTROL_FORMAT, DISGUISING, MARKS, SPACE};
 
 fn within(table: &[(u32, u32)], c: char) -> bool {
     let c = c as u32;
@@ -41,6 +41,11 @@ pub fn control_or_format(c: char) -> bool {
 /// Category Zs, Mn or Me.
 pub fn blank_mark(c: char) -> bool {
     within(BLANK_MARKS, c)
+}
+
+/// Category Mn, Mc or Me.
+pub fn mark(c: char) -> bool {
+    within(MARKS, c)
 }
 
 /// `text.strip()`.

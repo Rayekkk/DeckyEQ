@@ -13,7 +13,8 @@ All notable changes to DeckyEQ, newest first.
 
 - **Presets:** an exported preset's file name keeps the letters of its name in any language and its emoji
   ("Głośniki" was saved as `G-o-niki.json`, a Japanese or Cyrillic name as `preset.json`). Only characters that
-  file systems refuse, such as `/ \ : * ? " < > |`, become `-`.
+  file systems refuse, such as `/ \ : * ? " < > |`, become `-`. Private-use characters and joiners left without
+  the characters they join are dropped, and a long name is cut without splitting an emoji or a letter from its accent.
 
 ## [1.2.0] - 2026-12-08
 

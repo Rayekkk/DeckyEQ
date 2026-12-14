@@ -40,6 +40,8 @@ def main():
                      ranges(lambda c: category(c) in ("Cc", "Cf", "Co", "Cn", "Zl", "Zp"))))
     out.append(table("CONTROL_FORMAT", "Categories Cc and Cf.", ranges(lambda c: category(c) in ("Cc", "Cf"))))
     out.append(table("BLANK_MARKS", "Categories Zs, Mn and Me.", ranges(lambda c: category(c) in ("Zs", "Mn", "Me"))))
+    out.append(table("MARKS", "Categories Mn, Mc and Me (a mark belongs to the character before it).",
+                     ranges(lambda c: category(c) in ("Mn", "Mc", "Me"))))
     out.append(table("SPACE", "str.isspace().", ranges(str.isspace)))
     folds = [(c, chr(c).casefold()) for c in CHARS if chr(c).casefold() != chr(c)]
     body = "".join(f"    (0x{c:X}, {rust_str(f)}),\n" for c, f in folds)
