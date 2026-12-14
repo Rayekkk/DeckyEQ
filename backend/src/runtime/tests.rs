@@ -182,3 +182,9 @@ fn events_and_registry_misses_are_recognised() {
         "remote 0: error id:3 seq:12 res:-22 (Invalid argument): no global 61"
     ));
 }
+
+#[test]
+fn only_the_audio_tools_are_required() {
+    // python3 was 1.2.0's own interpreter; the native backend never runs it
+    assert_eq!(TOOLS, ["pipewire", "pw-cli", "pw-dump", "pactl"]);
+}

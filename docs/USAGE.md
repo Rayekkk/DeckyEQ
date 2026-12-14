@@ -33,7 +33,7 @@ reopens the dialog with the typed name and reason; any other refusal there is to
 The plugin keeps the panel mounted while Steam opens native dropdown menus,
 so the open page and band selections survive the temporary QAM hide.
 
-The plugin uses the system's `pipewire`, `pw-cli`, `pw-dump`, `pactl` and `python3`.
+The plugin uses the system's `pipewire`, `pw-cli`, `pw-dump` and `pactl`.
 It does not download audio packages, require root, install LSP/EasyEffects,
 modify `/usr` or `/etc`, or edit existing PipeWire configuration. An unavailable
 system tool or unsupported user session is reported in the UI. Preset management

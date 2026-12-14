@@ -224,7 +224,7 @@ have not been checked yet, and other handhelds have not been tested. The
 | Device | A SteamOS handheld | Lenovo Legion Go 2 |
 | System | SteamOS 3.7 or newer, Decky Loader | SteamOS 3.9.5, Decky Loader 3.3.1 |
 | Audio | PipeWire with WirePlumber 0.5 or newer | PipeWire 1.6.8, WirePlumber 0.5.18 |
-| System tools | `pipewire`, `pw-cli`, `pw-dump`, `pactl` and `python3`, all part of SteamOS | The versions in SteamOS 3.9.5 |
+| System tools | `pipewire`, `pw-cli`, `pw-dump` and `pactl`, all part of SteamOS | The versions in SteamOS 3.9.5 |
 | Internet | Only to check for and download updates | |
 
 Sound levels were measured with and without EQ, and the **Legion Go 2** preset was tuned on the

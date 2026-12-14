@@ -32,7 +32,7 @@ use crate::model::{eq_error, flat_eq, is_eq, is_value_error, node_gone, output_g
 use crate::storage::{atomic_json, safe_directory};
 use crate::{py, pyjson};
 
-pub const TOOLS: [&str; 5] = ["pipewire", "pw-cli", "pw-dump", "pactl", "python3"];
+pub const TOOLS: [&str; 4] = ["pipewire", "pw-cli", "pw-dump", "pactl"];
 /// PulseAudio's native 100% volume, independent of locale.
 pub const UNITY_VOLUME: i64 = 65536;
 /// Fallback monitor interval when pactl subscribe is unavailable.
