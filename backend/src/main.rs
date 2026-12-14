@@ -282,11 +282,15 @@ fn plugin(eq: Rc<Eq>) -> Plugin {
 }
 
 fn main() {
-    let plugin_dir = drl_plugin::plugin_dir();
+    let plugin_dir = drl_plugin::plugin_dir().unwrap_or_default();
     let home = env_path("DECKY_USER_HOME")
         .or_else(|| env_path("HOME"))
         .unwrap_or_else(|| PathBuf::from("/"));
-    let eq = Eq::new(plugin_dir, home, drl_plugin::settings_dir());
+    let eq = Eq::new(
+        plugin_dir,
+        home,
+        drl_plugin::settings_dir().unwrap_or_default(),
+    );
     plugin(Rc::new(eq)).run()
 }
 
