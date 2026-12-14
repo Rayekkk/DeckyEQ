@@ -60,14 +60,26 @@ fn is(e: &Error, name: &str) -> bool {
     e.name() == name
 }
 
-/// A transaction's error when its task panicked (a bug): the lock and every cell were released on the way out.
-fn panicked(e: tokio::task::JoinError) -> Error {
+/// A task's error when it panicked (a bug): the lock and every cell were released on the way out.
+pub(crate) fn panicked(e: tokio::task::JoinError) -> Error {
     let text = e.try_into_panic().ok().and_then(|p| {
         p.downcast_ref::<&str>()
             .map(|s| s.to_string())
             .or_else(|| p.downcast_ref::<String>().cloned())
     });
     Error::new("PanicException", text.unwrap_or_default())
+}
+
+/// `future` in its own task, so its panic is an error; it is aborted with the caller, as an inline await would end.
+async fn caught<T: 'static>(
+    future: impl std::future::Future<Output = T> + 'static,
+) -> Result<T, Error> {
+    let mut task = tokio::task::JoinSet::new();
+    task.spawn_local(future);
+    task.join_next()
+        .await
+        .expect("a task was spawned")
+        .map_err(panicked)
 }
 
 pub struct Service {
@@ -264,7 +276,11 @@ impl Service {
 
     async fn watch(self: Rc<Self>) {
         while !self.closed.get() {
-            let result = self.watch_once().await;
+            // A panic in a pass (a bug) is an unexpected error, as `except Exception` in 1.2.0, not the end of monitoring.
+            let this = self.clone();
+            let result = caught(async move { this.watch_once().await })
+                .await
+                .and_then(|r| r);
             if let Err(e) = result {
                 // Unexpected tool output must pause audio, never end monitoring.
                 if !is_eq(&e) && Some(e.shown()) != *self.error.borrow() {
@@ -285,7 +301,8 @@ impl Service {
                 self.owed.set(false); // The backoff decides when to look again.
                 {
                     let _guard = self.lock.lock().await;
-                    let _ = self.runtime.stop(false).await; // Without the filter, playback continues directly.
+                    let runtime = self.runtime.clone();
+                    let _ = caught(async move { runtime.stop(false).await }).await; // Without the filter, playback continues directly.
                     self.failed(&e);
                 }
                 sleep(ERROR_PAUSE_SECONDS).await;
@@ -805,7 +822,8 @@ impl Service {
                     if !is_eq(&r) {
                         error!("Restoring the previous sound failed: {r}");
                     }
-                    let _ = self.runtime.stop(false).await; // Without the filter, playback continues directly.
+                    let runtime = self.runtime.clone();
+                    let _ = caught(async move { runtime.stop(false).await }).await; // Without the filter, playback continues directly.
                     self.failed(&eq_error(format!("{} Rollback: {}", e.shown(), r.shown())));
                 }
             }
@@ -835,7 +853,9 @@ impl Service {
     fn save_draft(&self) {
         self.draft_task.borrow_mut().take(); // never aborts itself: only forgets the handle
         let data = self.data();
-        if let Err(e) = self.store.borrow().save(&data) {
+        // Bound first: an `if let` scrutinee's borrow lasts through its block, and the block borrows mutably.
+        let saved = self.store.borrow().save(&data);
+        if let Err(e) = saved {
             let warning = format!("{DRAFT_WARNING}{}", e.shown());
             if self.store.borrow().warning.as_deref() != Some(warning.as_str()) {
                 warn!("{DRAFT_WARNING}{}", e.message()); // Each later slider edit tries again: log once.

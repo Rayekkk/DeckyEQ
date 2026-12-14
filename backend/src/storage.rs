@@ -234,7 +234,8 @@ impl PresetFiles {
             return Err(eq_error("An absolute file path is required."));
         }
         if raw.contains('\0') {
-            return Err(Error::new("ValueError", "embedded null byte")); // os.lstat's own error: a bug report
+            // resolve() raises ValueError on a null byte, which 1.2.0 answers as a path outside home.
+            return Err(eq_error("Choose a path inside your home directory."));
         }
         let candidate = resolve(Path::new(raw));
         if !below(&candidate, &self.home) {

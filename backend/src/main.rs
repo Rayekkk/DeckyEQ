@@ -97,9 +97,15 @@ impl Eq {
     }
 
     /// `_main`: settle a DeckyEQ 1.0 journal, load the settings, start the audio.
-    async fn start(&self) {
+    async fn start(self: &Rc<Self>) {
         self.started.set(true);
-        if let Err(e) = self.start_steps().await {
+        // In its own task: a panic (a bug) fails the start like any other error, so calls never wait for it.
+        let this = self.clone();
+        let result = tokio::task::spawn_local(async move { this.start_steps().await })
+            .await
+            .map_err(service::panicked)
+            .and_then(|r| r);
+        if let Err(e) = result {
             // Shown in the panel: DeckyEQ's own messages name no path; any other error (an OSError holds one) its type.
             let known = model::is_eq(&e) || e.name() == "RuntimeError";
             *self.startup_error.borrow_mut() = Some(match known {

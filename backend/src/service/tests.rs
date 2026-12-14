@@ -147,3 +147,42 @@ fn handled_actions_match_the_panel() {
         assert!(code.contains(&format!("\"{name}\"")), "{name}");
     }
 }
+
+#[test]
+fn a_failed_draft_save_sets_the_warning_and_keeps_the_edit() {
+    let dir = Scratch::new();
+    let service = service(dir.path());
+    // A folder where the settings file belongs: every save fails, as on a full or read-only disk.
+    let blocked = dir.path().join("blocked");
+    std::fs::create_dir_all(blocked.join("x")).unwrap();
+    service.store.borrow_mut().path = blocked;
+    service.draft_dirty.set(true);
+    service.save_draft();
+    let warning = service.store.borrow().warning.clone().unwrap();
+    assert!(warning.starts_with(DRAFT_WARNING), "{warning}");
+    assert!(service.draft_dirty.get());
+}
+
+#[test]
+fn a_panic_in_a_monitor_pass_pauses_audio_and_monitoring_goes_on() {
+    let dir = Scratch::new();
+    let service = service(dir.path());
+    // With EQ on, the pass runs a tool, and the fake tool panics.
+    service.data.borrow_mut()["enabled"] = json!(true);
+    service.owed.set(true);
+    block_on(async {
+        let this = service.clone();
+        let monitor = tokio::task::spawn_local(async move { this.watch().await });
+        for _ in 0..100 {
+            if service.error.borrow().is_some() {
+                break;
+            }
+            sleep(0.1).await;
+        }
+        assert_eq!(*service.phase.borrow(), "error");
+        assert!(service.error.borrow().is_some());
+        assert!(!monitor.is_finished(), "the monitor goes on");
+        service.closed.set(true);
+        monitor.abort();
+    });
+}

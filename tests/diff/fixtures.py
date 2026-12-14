@@ -162,6 +162,8 @@ def refusals():
         call("perform", "import", {"path": f"{HOME}/Documents"}, 0),
         call("perform", "import", {"path": f"{HOME}/../outside.json"}, 0),
         call("perform", "import", {"path": 5}, 0),
+        call("perform", "import", {"path": f"{HOME}/Documents/a\0b.json"}, 0),  # resolve() raises ValueError
+        call("perform", "export", {"directory": f"{HOME}/Documents\0"}, 0),
         call("perform", "import", {}, 0),
         call("perform", "import", {"path": f"{HOME}/Documents/bad/trailing.json"}, 0),
         call("perform", "import", {"path": f"{HOME}/Documents/bad/nan.json"}, 0),
