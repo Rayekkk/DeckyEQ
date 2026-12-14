@@ -241,7 +241,7 @@ pub fn go_s_eq() -> Value {
     eq_of(bands, 0.0, 0.0, 8.0, false, 1.0)
 }
 
-/// The owner's speaker tuning for the Legion Go 2, made from the Go S preset on the device.
+/// My speaker tuning for the Legion Go 2, made from the Go S preset on the device.
 pub fn legion_go_2_eq() -> Value {
     let specs = [
         ("lowshelf", 31.5, -3.5, 1.0),
