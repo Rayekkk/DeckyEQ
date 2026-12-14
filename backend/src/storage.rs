@@ -325,12 +325,22 @@ fn suffix(path: &Path) -> String {
     }
 }
 
-/// `re.sub(r"[^A-Za-z0-9_-]+", "-", title).strip("-")[:60] or "preset"`.
+/// A file name from a preset name: letters, digits, emoji and other safe characters kept; each run of spaces and
+/// characters unsafe in file names (Linux, FAT, NTFS: / \ : * ? " < > |, control and format characters) becomes one
+/// `-`; no leading dot or `-`; cut to 60 characters, else "preset". 1.2.0 kept only A-Z, a-z, 0-9, _ and -.
+/// 60 characters are at most 240 bytes, so the longest name ("-1000.json" added) stays under the 255-byte limit.
+/// Not normalised to NFC: Steam's keyboard already writes NFC, and Linux keeps the bytes as given.
 fn slug(title: &str) -> String {
+    // ZWJ joins emoji (👨‍👩‍👧); other format characters (bidi overrides) could disguise the name.
+    let unsafe_char = |c: char| {
+        "/\\:*?\"<>|".contains(c)
+            || py::is_space(c)
+            || (py::control_or_format(c) && c != '\u{200d}')
+    };
     let mut out = String::new();
     let mut run = false;
     for c in title.chars() {
-        if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+        if !unsafe_char(c) {
             out.push(c);
             run = false;
         } else if !run {
@@ -338,7 +348,8 @@ fn slug(title: &str) -> String {
             run = true;
         }
     }
-    let slug = py::head(out.trim_matches('-'), 60).to_owned();
+    let out = out.trim_start_matches(['-', '.']).trim_end_matches('-');
+    let slug = py::head(out, 60).trim_end_matches('-').to_owned();
     if slug.is_empty() {
         "preset".into()
     } else {
@@ -372,9 +383,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_and_slugs_as_python() {
-        assert_eq!(slug("My  preset: Ünïcode!"), "My-preset-n-code");
-        assert_eq!(slug("***"), "preset");
+    fn slugs_keep_unicode() {
+        let cases = [
+            ("Głośniki", "Głośniki"),
+            ("Bässe & Höhen", "Bässe-&-Höhen"),
+            ("ヘッドホン 低音", "ヘッドホン-低音"),
+            ("Наушники", "Наушники"),
+            ("Warm 🎧", "Warm-🎧"),
+            ("👨\u{200d}👩\u{200d}👧", "👨\u{200d}👩\u{200d}👧"),
+            ("Mix v1.2 (ÉQ) – 日本", "Mix-v1.2-(ÉQ)-–-日本"),
+            ("My  preset: Ünïcode!", "My-preset-Ünïcode!"),
+            ("a/b\\c:d*e?f\"g<h>i|j", "a-b-c-d-e-f-g-h-i-j"),
+            (
+                "tab\tnew\nline\0nul\u{7f}\u{202e}rtl",
+                "tab-new-line-nul-rtl",
+            ),
+            ("a - b", "a---b"),
+            ("snake_case-x", "snake_case-x"),
+            ("..hidden", "hidden"),
+            (" .-. x", "x"),
+            ("***", "preset"),
+            ("..", "preset"),
+            ("\u{3000}", "preset"),
+            ("", "preset"),
+        ];
+        for (title, expected) in cases {
+            assert_eq!(slug(title), expected, "{title:?}");
+        }
+        // Cut by characters, never inside one, and without a trailing `-`.
+        assert_eq!(slug(&"ł".repeat(70)), "ł".repeat(60));
+        assert_eq!(slug(&format!("{} b", "a".repeat(59))), "a".repeat(59));
+        for long in [
+            "😀".repeat(80),
+            "日本".repeat(50),
+            format!("x{}", "🏳\u{fe0f}\u{200d}🌈".repeat(30)),
+        ] {
+            let name = format!("{}-1000.json", slug(&long));
+            assert_eq!(slug(&long).chars().count(), 60);
+            assert!(name.len() <= 255, "{} bytes", name.len());
+        }
+    }
+
+    #[test]
+    fn paths_as_python() {
         assert_eq!(suffix(Path::new("/a/b.JSON")), ".JSON");
         assert_eq!(suffix(Path::new("/a/.json")), "");
         assert_eq!(suffix(Path::new("/a/b.")), ".");

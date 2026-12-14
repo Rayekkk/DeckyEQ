@@ -9,6 +9,12 @@ All notable changes to DeckyEQ, newest first.
 - **Plugin:** the backend is a native program instead of Python. The sound, presets, per-game sounds, settings and
   every function in the panel stay as they were.
 
+### 🐛 Fixed
+
+- **Presets:** an exported preset's file name keeps the letters of its name in any language and its emoji
+  ("Głośniki" was saved as `G-o-niki.json`, a Japanese or Cyrillic name as `preset.json`). Only characters that
+  file systems refuse, such as `/ \ : * ? " < > |`, become `-`.
+
 ## [1.2.0] - 2026-12-08
 
 ### ✨ Added

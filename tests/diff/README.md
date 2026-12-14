@@ -49,6 +49,12 @@ never links the filter (polled for 6 s), an old DeckyEQ sink still present at st
 node vanishing under a running filter (PipeWire restarted), the 15 s heartbeat, audio events, the updater (shared
 `dk::update`, compared in DeckyLS's cases). These are tested on the device.
 
+Intended difference from 1.2.0, in `main`: an exported preset's file name keeps non-ASCII letters and emoji (1.2.0
+replaced every character outside A-Z, a-z, 0-9, _ and - with `-`). Both exports of "Warm 🎧" write `Warm-🎧.json`
+(1.2.0: `Warm.json`) and the export of "Głośniki" writes `Głośniki.json` (1.2.0: `G-o-niki.json`), so diff.py reports
+the paths in those three answers and the three files under both names, and `masked.py` the same three files (their
+bytes are identical). Every other answer and file is identical.
+
 Known differences from 1.2.0, not in the cases:
 
 - A preset file nested deeper than Python's stack allows: Python 3.14 stops where its stack runs out (57952 levels

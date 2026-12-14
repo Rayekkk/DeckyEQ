@@ -229,6 +229,8 @@ def main_case():
         r("export", {"all": True}, changes=False),
         r("export", {"directory": "Documents/out"}, changes=False),
         r("export", {"directory": f"{HOME}/Documents/out"}, changes=False),
+        r("rename", {"name": "Głośniki"}),
+        r("export", {}, changes=False),  # 1.2.0 names the file G-o-niki.json
         r("delete", {}),
         r.game("1145360", "Hades", False),
         r("own_sound", {"enabled": True, "appid": "1145360"}),
