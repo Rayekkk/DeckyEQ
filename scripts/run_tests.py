@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 """Run the Python tests; on Windows run them in WSL too, where the native stage and POSIX tests run."""
 import shutil
 import subprocess

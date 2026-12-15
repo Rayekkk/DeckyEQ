@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
 //! Serialized, cancellation-safe application service, independent of the panel (DeckyEQ 1.x `deckyeq/service.py`).
@@ -10,7 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use dk::Error;
-use drl_plugin::{error, info, warn};
+use dk::plugin::{error, info, warn};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 

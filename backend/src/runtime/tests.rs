@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+//
 // The ordering that keeps the volume safe, and parsers of tool output; tests/diff replays whole sessions against 1.2.0
 // with fake PipeWire tools.
 use super::*;

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+//
 // Ported from DeckyEQ 1.x tests/test_model_storage.py (GraphTests) and tests/test_parity.py.
 use super::*;
 

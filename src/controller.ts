@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 import { cloneEQ, EQ, Result, sameEQ, Snapshot, Transport, View } from "./types";
 import { headroom } from "./headroom";
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 import { expect, it } from "vitest";
 import { ALLOWANCE, headroom, peakGain } from "../src/headroom";
 import { flatEQ, limits } from "../src/types";

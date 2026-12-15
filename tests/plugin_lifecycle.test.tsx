@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 import { cloneElement, ReactElement } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -307,7 +309,7 @@ it("keeps updates in About and retains a requested result while QAM is hidden", 
   expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "‹ DeckyEQ" }));
   open("About");
-  expect(screen.getByText(/BSD-3-Clause/)).toBeTruthy();
+  expect(screen.getByText(/GPL-3\.0-or-later/)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Check for updates" }).compareDocumentPosition(screen.getByText(/^Version \d+\.\d+\.\d+$/)))
     .toBe(Node.DOCUMENT_POSITION_PRECEDING);  // UI.md §3: the plugin's info first, Updates at the very bottom.
   expect(screen.getByText(/No extra audio packages\.$/)).toBeTruthy();

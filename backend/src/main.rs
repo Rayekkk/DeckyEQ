@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
 //! DeckyEQ - a live equalizer for handheld speakers: a PipeWire filter in front of the chosen output, with its own
@@ -23,9 +24,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use dk::Error;
+use dk::plugin::{Plugin, error, info};
 use dk::rpc::{Boundary, Methods, fail, ok, with};
 use dk::update::{Config, Updates};
-use drl_plugin::{Plugin, error, info};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
@@ -282,14 +283,14 @@ fn plugin(eq: Rc<Eq>) -> Plugin {
 }
 
 fn main() {
-    let plugin_dir = drl_plugin::plugin_dir().unwrap_or_default();
+    let plugin_dir = dk::plugin::plugin_dir().unwrap_or_default();
     let home = env_path("DECKY_USER_HOME")
         .or_else(|| env_path("HOME"))
         .unwrap_or_else(|| PathBuf::from("/"));
     let eq = Eq::new(
         plugin_dir,
         home,
-        drl_plugin::settings_dir().unwrap_or_default(),
+        dk::plugin::settings_dir().unwrap_or_default(),
     );
     plugin(Rc::new(eq)).run()
 }

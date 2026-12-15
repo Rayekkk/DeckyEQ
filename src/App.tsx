@@ -1,16 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 import { ReactElement, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { DialogBody, DialogButton, DialogFooter, DropdownItem, Focusable,
   PanelSection, PanelSectionRow, showModal, ShowModalProps, SliderField, ToggleField } from "@decky/ui";
 import { version as built } from "../package.json";
-import { AboutPage, UpdateController, UpdateSection, UpdateBanner } from "./about";
+import { AboutPage, UpdateController, UpdateSection, UpdateBanner } from "@rayek/deckykit/frontend/about";
 import { Controller } from "./controller";
-import { CurveDialog } from "./curve";
+import { CurveDialog } from "@rayek/deckykit/frontend/curve";
 import { CurveGraph } from "./editor";
 import { bandHz, pairs, setFiveBands, shown, useFiveBands, withBand, withPairGain } from "./pairs";
 import { cloneEQ, db, formatHz, limits, Output } from "./types";
 import { boostNote, FileUI, GainSlider, iconPaths, nameError, NameModal, Page,
   phases, POLL_MS, presetOptions, Redraw, Run, Section, styles, titles, Toggle } from "./shared";
-import { ActionButton, colors, confirmAction, detailsRows, infoRow, PageHeader, PageShell, SectionLink, staleNote, statusPlaceholder } from "./ui";
+import { ActionButton, colors, confirmAction, detailsRows, infoRow, PageHeader, PageShell, SectionLink, staleNote, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
 
 const FORGET = "Its own sound settings are deleted. The game uses your everyday sound again.";
 
@@ -361,7 +363,7 @@ export function App({ controller, files, updates, visible = true, toast }: {
     {section === "bands" && <EqualizerPage page={page} />}
     {section === "presets" && <PresetsPage page={page} pick={kind => void pick(kind)} />}
     {section === "output" && <OutputPage page={page} />}
-    {section === "about" && <AboutPage name="DeckyEQ" version={snapshot.version} license="BSD-3-Clause" source="github.com/Rayekkk/DeckyEQ"
+    {section === "about" && <AboutPage name="DeckyEQ" version={snapshot.version} license="GPL-3.0-or-later" source="github.com/Rayekkk/DeckyEQ"
       description="A live equalizer with portable presets for your handheld's sound."
       notes="Copyright (c) 2026 Rayek. Dependency notices are included in the plugin package."
       credits={[["PipeWire", "Runs the filters, with DeckyEQ's own limiter. No extra audio packages."]]}

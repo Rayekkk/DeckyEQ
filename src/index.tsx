@@ -1,11 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 import { callable, definePlugin, FileSelectionType, openFilePicker, useQuickAccessVisible } from "@decky/api";
 import { Router, staticClasses } from "@decky/ui";
 import { App } from "./App";
 import { EqualizerIcon, FileUI } from "./shared";
 import { Controller } from "./controller";
 import { Result, Snapshot } from "./types";
-import { UpdateCheck, UpdateController, UpdateDownload } from "./about";
-import { notify } from "./ui";
+import { UpdateCheck, UpdateController, UpdateDownload } from "@rayek/deckykit/frontend/about";
+import { notify } from "@rayek/deckykit/frontend/ui";
 
 // A backend that never answers must not lock the panel: the controller treats a timeout like a
 // lost connection, reports the change as not confirmed and polls again.

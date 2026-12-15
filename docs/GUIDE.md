@@ -261,14 +261,15 @@ headroom and output recovery in detail.
 ## Development
 
 Requires Node.js 24, Python 3.14 (the version Decky Loader 3.3.1 and SteamOS use), rustup and
-gcc (on Windows: WSL with gcc and python3.14, which `npm test` and `npm run test:rust` also use
+gcc (on Windows: WSL with gcc and python3.14, which `npm run test:backend` and `npm run test:rust` also use
 for the Linux tests). The backend is written in Rust (`backend/`); version 1.2.0 was the last
 with a Python backend.
 
 ```bash
 npm ci
 npm run typecheck      # frontend types
-npm test               # native stage and RPC contract tests (on Windows also in WSL)
+npm run test:copies    # the files taken from DeckyKit-RS match its tag
+npm run test:backend   # native stage and RPC contract tests (on Windows also in WSL)
 npm run test:rust      # the backend: format, clippy, tests on Windows and Linux, cargo deny
 npm run test:frontend  # UI and lifecycle regressions
 npm run build          # compile and check the frontend, build bin/backend-x86_64

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 export type FilterType = "peaking" | "lowshelf" | "highshelf";
 export interface Band { frequency: number; gain: number; q: number; type: FilterType }
 export interface EQ {

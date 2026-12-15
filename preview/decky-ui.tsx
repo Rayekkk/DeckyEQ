@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 /** Browser-only adapter. Production externalizes @decky/ui to Decky's native controls. */
 import { cloneElement, ReactElement, ReactNode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";

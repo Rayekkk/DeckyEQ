@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+//
 // Ported from DeckyEQ 1.x tests/test_contract.py; tests/diff replays the actions against 1.2.0.
 use super::*;
 use crate::py::Scratch;
@@ -131,16 +134,14 @@ fn stale_revisions_unknown_actions_and_bad_payloads_are_refused() {
 
 #[test]
 fn handled_actions_match_the_panel() {
-    // Built in, so the Linux tests (run in WSL from a Windows build) read them too; about.tsx's controller.run("check" |
+    // Built in, so the Linux tests (run in WSL from a Windows build) read them too; the shared about page's controller.run("check" |
     // "download") is not a backend action.
     let code = [
         include_str!("../../../src/App.tsx"),
         include_str!("../../../src/controller.ts"),
-        include_str!("../../../src/curve.tsx"),
         include_str!("../../../src/editor.tsx"),
         include_str!("../../../src/index.tsx"),
         include_str!("../../../src/shared.tsx"),
-        include_str!("../../../src/ui.tsx"),
     ]
     .concat();
     for name in HANDLERS.iter().chain(&["refresh", "export"]) {

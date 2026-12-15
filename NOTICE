@@ -1,18 +1,19 @@
 DeckyEQ is an independent Decky Loader plugin by Rayek.
 
-The release checker, verified ZIP downloader and update interface are adapted
-from Rayekkk/SpotiDeck and Rayekkk/LegionGo2Companion, under BSD-3-Clause; the
-dk crate is shared with the author's other Decky plugins.
-Copyright (c) 2026 Rayek. See LICENSE.
+Copyright (c) 2026 Rayek
 
-The plugin code (backend/ except backend/drl-plugin, src/, native/, scripts/) is
-licensed under the BSD 3-Clause License, see LICENSE. main.py and
-backend/drl-plugin are the drl-plugin crate of DeckyReloaded (Copyright (c) 2026
-DeckyReloaded contributors), licensed under MIT OR Apache-2.0; its licence texts
-are in third_party/rust/THIRD-PARTY-LICENSES.txt.
+DeckyEQ is licensed under the GNU General Public License, version 3 or (at your option) any later version, see LICENSE, with
+the additional terms in ADDITIONAL-TERMS.md. Versions up to 1.2.0 stay under the BSD 3-Clause License they were released
+with. The source of every release, including that of the programs in bin/, is at its tag in
+https://github.com/Rayekkk/DeckyEQ.
 
-The backend program (bin/backend-x86_64) is built from backend/ and statically
-links Rust crates, the Rust standard library and musl; their licences are in
+main.py is the shim of DeckyKit-RS (https://github.com/Rayekkk/DeckyKit-RS, GPL-3.0-or-later), a modified version of
+DeckyReloaded's (Copyright (c) 2026 DeckyReloaded contributors, MIT OR Apache-2.0). The backend program links DeckyKit-RS's
+crates deckykit and dk-plugin; their licences, and the MIT and Apache-2.0 texts of the code dk-plugin was forked from, are
+in third_party/rust/THIRD-PARTY-LICENSES.txt.
+
+The backend programs (bin/backend-x86_64, bin/backend-aarch64) are built from
+backend/ and statically link Rust crates, the Rust standard library and musl; their licences are in
 third_party/rust/THIRD-PARTY-LICENSES.txt.
 
 The production JavaScript bundle incorporates @decky/api 1.2.0, licensed under
@@ -27,8 +28,9 @@ dependencies are not included in the plugin ZIP.
 
 PipeWire is an existing system component. DeckyEQ distributes configuration
 and a control client, not PipeWire binaries or third-party audio effect plugins.
-`bin/deckyeq_dsp.so` is DeckyEQ's own LADSPA stage (level, width, boost and
-limiter), built from `native/deckyeq_dsp.c` under DeckyEQ's BSD 3-Clause license.
+`bin/deckyeq_dsp.so` (x86_64) and `bin/deckyeq_dsp-aarch64.so` are DeckyEQ's own
+LADSPA stage (level, width, boost and limiter), built from `native/deckyeq_dsp.c`
+under DeckyEQ's license.
 The graph follows the public PipeWire filter-chain API and the upstream
 sink-eq6 example. No Lenovo or Nahimic assets or presets are included.
 
@@ -45,3 +47,18 @@ https://pipewire.pages.freedesktop.org/pipewire/page_man_pw-cli_1.html
 https://github.com/PipeWire/pipewire/blob/master/src/daemon/filter-chain/sink-eq6.conf
 https://github.com/PipeWire/pipewire/blob/master/spa/plugins/filter-graph/filter-graph.c
 https://github.com/PipeWire/pipewire/blob/master/spa/plugins/filter-graph/plugin_builtin.c
+
+Artwork
+
+The logo, icon and banner images listed here are not covered by the GNU General Public License:
+Copyright (c) 2026 Rayek. All rights reserved.
+
+  docs/banner.png
+  DeckyEQ.png
+
+You may copy and redistribute them unchanged together with unmodified versions of DeckyEQ, including builds made from
+its unmodified source, and show them to refer to DeckyEQ, for example in an article or a plugin store. A modified
+version must use its own artwork: replace these files before you distribute it. A fork on GitHub may keep them while it is
+used only to prepare changes for this repository.
+
+Screenshots may show the Steam interface and game artwork, which belong to their owners.

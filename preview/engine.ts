@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 /** Deliberate UI simulation; never imported by src/index.tsx. Does not process audio. */
 import { cloneEQ, EQ, flatEQ, Preset, Result, sameEQ, Snapshot, Transport } from "../src/types";
 import { headroom } from "../src/headroom";

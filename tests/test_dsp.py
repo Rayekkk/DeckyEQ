@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 """The native stereo stage (bin/deckyeq_dsp.so), driven through its LADSPA ABI."""
 import ctypes
 import json

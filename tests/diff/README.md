@@ -4,15 +4,15 @@ Each case gives the Python backend of 1.2.0 and the Rust backend the same calls 
 their answers, the files they write (bytes and modes: settings, their last good copy, the filter's PipeWire config,
 exported presets, the 1.0 restore journal) and the programs they run, with their arguments, the environment that
 matters (`LC_ALL`, `PIPEWIRE_CONFIG_*`, `LD_LIBRARY_PATH`) and their order. Run in WSL or Linux, Python 3.14, with
-DeckyReloaded's `tests/compat/diff.py`, from a checkout on a Linux file system (a Windows drive under WSL keeps no file
+`tools/compare/diff.py` of a DeckyKit-RS checkout next to this repository, from a checkout on a Linux file system (a Windows drive under WSL keeps no file
 modes):
 
 ```sh
 git archive 1.2.0 | tar -x -C ~/eq-1.2.0   # the version in plugin.json and package.json set to the Rust build's
                                            # (2.0.0), and a stand-in ~/eq-1.2.0/bin/deckyeq_dsp.so
 python3.14 tests/diff/fixtures.py          # writes the cases into tests/diff/build/
-python3.14 diff.py tests/diff/build/main.json --python ~/eq-1.2.0 --rust bin/backend-x86_64
-python3.14 tests/diff/masked.py tests/diff/build/main.json --diff diff.py --python ~/eq-1.2.0 --rust bin/backend-x86_64
+python3.14 ../DeckyKit-RS/tools/compare/diff.py tests/diff/build/main.json --python ~/eq-1.2.0 --rust bin/backend-x86_64
+python3.14 tests/diff/masked.py tests/diff/build/main.json --diff ../DeckyKit-RS/tools/compare/diff.py --python ~/eq-1.2.0 --rust bin/backend-x86_64
 ```
 
 The audio session is `fakeworld.py`, copied into each case's home as `pactl`, `pw-dump`, `pw-cli` and `pipewire`

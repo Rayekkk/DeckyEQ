@@ -200,7 +200,7 @@ volume buttons behave normally. Previous plugin kept as a backup on the device.
   Rollup build and deterministic packaging. The Windows run discovers 101 Python
   tests: 89 pass and 12 skip (11 POSIX download filesystem tests and one symlink
   test requiring host privileges). All 28 UI tests pass.
-- About contains the version, author, BSD 3-Clause license and explicit GitHub
+- About contains the version, author, license and explicit GitHub
   update controls. The actual plugin factory is tested through native-menu hide
   callbacks for all four View options; About is preserved along with the other
   pages. Update progress survives hidden QAM and page changes.

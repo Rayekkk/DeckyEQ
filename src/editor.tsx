@@ -1,9 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 import { GamepadButton } from "@decky/ui";
-import { CurveAxes, CurveGraph as Graph, curveLayout, CurveLayout } from "./curve";
+import { CurveAxes, CurveGraph as Graph, curveLayout, CurveLayout } from "@rayek/deckykit/frontend/curve";
 import { response } from "./headroom";
 import { bandHz, dead, flatPair, level, pairs, shown, withBand, withPairGain } from "./pairs";
 import { ACCENT } from "./shared";
-import { colors } from "./ui";
+import { colors } from "@rayek/deckykit/frontend/ui";
 import { Band, db, EQ, formatHz, limits, sameEQ } from "./types";
 
 // The chart: 20 Hz–20 kHz on a log axis, ±RANGE dB; handles sit at each band's own gain.

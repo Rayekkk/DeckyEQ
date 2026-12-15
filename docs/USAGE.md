@@ -328,14 +328,14 @@ npm ci
 npm run check
 ```
 
-Individual commands: `npm run typecheck`, `npm test` (the native stage and RPC
-contract; on Windows also in WSL), `npm run test:rust` (`scripts/check-rust.sh`: format,
-clippy, the backend's tests on Windows and Linux, cargo deny), `npm run test:frontend`,
+Individual commands: `npm run typecheck`, `npm run test:copies` (the files taken from
+DeckyKit-RS match its tag), `npm run test:backend` (the native stage and RPC
+contract; on Windows also in WSL), `npm run test:rust` (format, clippy, the backend's tests on Windows and Linux, cargo deny), `npm run test:frontend`,
 `npm run build` (the panel and `bin/backend-x86_64`), `npm run package`. The build checks
-the bundle (`scripts/check-build.mjs`: nothing imported, only shipped sources such
-as `src/` in it, so the browser preview never is). The package builder
-(`scripts/package.mjs`, shared with the author's other plugins through DeckyKit)
-builds the native stage, verifies versions, the CHANGELOG, flags, the files listed
+the bundle (nothing imported, only shipped sources such
+as `src/` in it, so the browser preview never is). The build, check and
+package scripts come from [DeckyKit-RS](https://github.com/Rayekkk/DeckyKit-RS), which all my
+plugins share. `npm run package` builds the native stage, verifies versions, the CHANGELOG, flags, the files listed
 in `package.json` → `decky.files` and that git tracks every file in a listed folder,
 then writes a deterministic ZIP and its SHA-256 sidecar to `artifacts/` and reads
 the ZIP back byte for byte. It refuses a `dist/` older than `src/`.
@@ -351,7 +351,7 @@ with 1.2.0 call by call (see its README).
 ### Releases
 
 Pushing a tag `X.Y.Z` (no `v`) that matches `plugin.json` and CHANGELOG's top section
-runs `.github/workflows/release.yml`:
+runs `.github/workflows/release.yml`, which calls DeckyKit-RS's release workflow:
 the build job installs dependencies without their install scripts, runs the full
 check without write access, and the publish job attests the ZIP's build
 provenance and creates a **draft** release. Publish the draft by hand after the
@@ -376,17 +376,15 @@ See [VALIDATION.md](VALIDATION.md) for the local evidence and remaining acceptan
 - `backend/src/pyjson.rs`, `backend/src/py.rs`: Python's JSON reading, rounding, sums and
   text rules, so answers and files stay as 1.x wrote them (`scripts/unicode_tables.py`
   writes the Unicode tables from Python's `unicodedata`).
-- `main.py`: drl-plugin's shim, which runs `bin/backend-x86_64` on Decky Loader; DeckyReloaded
-  runs the program itself.
+- `main.py`: DeckyKit-RS's shim, which runs the backend program on Decky Loader.
 - `src/controller.ts`: one frontend write queue retained across QAM remounts.
 - `src/App.tsx`: the panel's pages, preset management and the full-screen editor dialog.
 - `src/shared.tsx`: styles, icons, rows and dialogs the pages share.
 - `src/editor.tsx`: the curve graph (touch and controller editing).
 - `src/pairs.ts`: five-slider pairs and the per-device five-slider preference.
-- `dk::update` and `src/updates.tsx`: verified release downloads and About UI.
-- `backend/dk`, `backend/drl-plugin`: crates shared with the author's other Decky plugins
-  (files, processes, network, RPC answers, updates; the plugin protocol); they are copied
-  from DeckyKit, not edited here.
+- [DeckyKit-RS](https://github.com/Rayekkk/DeckyKit-RS), one tag for Rust, the panel and CI:
+  the crate `deckykit` (files, processes, network, RPC answers, updates, the plugin protocol)
+  and `@rayek/deckykit` (the About page, the updater, shared rows and the curve graph).
 
 The core engine has no dependency on the Decky frontend, so a future Companion
 integration can reuse it. Both implementations must not run simultaneously with

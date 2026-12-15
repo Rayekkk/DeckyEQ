@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 """Build bin/deckyeq_dsp.so, the LADSPA stereo stage. On Windows it compiles through WSL.
 `npm run package` builds it every time, so a ZIP never carries a library older than native/deckyeq_dsp.c."""
 import shutil

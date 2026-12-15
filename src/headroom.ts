@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 import { Band, EQ, limits } from "./types";
 
 // Mirrors deckyeq/graph.py (checked by tests/parity.test.ts against backend-generated vectors).

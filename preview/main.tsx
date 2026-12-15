@@ -1,8 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 import { createRoot } from "react-dom/client";
 import { App } from "../src/App";
 import { EqualizerIcon } from "../src/shared";
 import { Controller } from "../src/controller";
-import { UpdateController } from "../src/about";
+import { UpdateController } from "@rayek/deckykit/frontend/about";
 import { version } from "../package.json";
 import { PreviewEngine } from "./engine";
 import "./style.css";

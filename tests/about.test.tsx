@@ -1,6 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { AboutPage, UpdateCheck, UpdateClient, UpdateController, UpdateDownload, UpdateSection } from "../src/about";
+import { AboutPage, UpdateCheck, UpdateClient, UpdateController, UpdateDownload, UpdateSection } from "@rayek/deckykit/frontend/about";
 import { version } from "../package.json";
 
 const installed = `Installed version ${version}`;
@@ -160,12 +162,12 @@ it("reads answers wrapped as D2 state too, as Legion Go 2 Companion's backend se
 it("lays out About with the plugin's info first and Updates at the very bottom", () => {
   const controller = new UpdateController({ check: vi.fn(), download: vi.fn() });
   sessions.push(controller);
-  const { container } = render(<AboutPage name="DeckyEQ" version="1.1.0" description="A live equalizer." license="BSD-3-Clause"
+  const { container } = render(<AboutPage name="DeckyEQ" version="1.1.0" description="A live equalizer." license="GPL-3.0-or-later"
     source="github.com/Rayekkk/DeckyEQ" notes="Notices are included." credits={[["PipeWire", "Runs the filters."]]} updates={controller}>
     <section><h2>Extra</h2></section></AboutPage>);
   expect(Array.from(container.querySelectorAll("h2"), h => h.textContent)).toEqual(["DeckyEQ", "Extra", "Rayek's store", "Updates"]);
   expect(screen.getByText("Version 1.1.0")).toBeTruthy();
-  expect(screen.getByText("Rayek · BSD-3-Clause · github.com/Rayekkk/DeckyEQ")).toBeTruthy();
+  expect(screen.getByText("Rayek · GPL-3.0-or-later · github.com/Rayekkk/DeckyEQ")).toBeTruthy();
   expect(screen.getByText("Runs the filters.")).toBeTruthy();
 });
 

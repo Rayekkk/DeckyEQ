@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 import { expect, it, vi } from "vitest";
 import { Controller } from "../src/controller";
 import { Band, cloneEQ, EQ, Output, Result, Settings, Snapshot } from "../src/types";

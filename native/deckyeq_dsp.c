@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // DeckyEQ's stereo stage for PipeWire's filter-chain: input level and volume boost, stereo width,
 // then a two-band look-ahead peak limiter. A LADSPA plugin, so it needs nothing beyond libc and libm.
 //
@@ -361,7 +362,7 @@ static const LADSPA_PortRangeHint hints[PORTS] = {
 static const LADSPA_Descriptor descriptor = {
   .UniqueID = 0, .Label = "deckyeq_stage", .Properties = 4 /* hard real-time capable */,
   .Name = "DeckyEQ level, stereo width, volume boost and two-band look-ahead limiter", .Maker = "Rayek",
-  .Copyright = "BSD-3-Clause",
+  .Copyright = "GPL-3.0-or-later",
   .PortCount = PORTS, .PortDescriptors = kinds, .PortNames = names, .PortRangeHints = hints,
   .instantiate = instantiate, .connect_port = connect_port, .activate = activate, .run = run,
   .cleanup = cleanup,

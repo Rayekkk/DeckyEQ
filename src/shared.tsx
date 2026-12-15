@@ -1,9 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+//
 // The panel's own building blocks shared by its pages (App.tsx): styles, icons, dialogs and the Page contract.
 // Rows, links, headers and toasts every plugin shares are in ui.tsx (DeckyKit).
 import { ReactNode, useState } from "react";
 import { ConfirmModal, PanelSectionRow, SliderField, TextField } from "@decky/ui";
 import { Controller } from "./controller";
-import { colors } from "./ui";
+import { colors } from "@rayek/deckykit/frontend/ui";
 import { Band, EQ, limits, Preset, Snapshot } from "./types";
 
 /** DeckyEQ keeps its own green accent (owner, 2026-10-29); every other color is the shared palette. */
