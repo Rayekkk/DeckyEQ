@@ -16,8 +16,14 @@ concurrency:
 
 jobs:
   native:
-    name: Audio stage builds with -Werror and passes its tests
-    runs-on: ubuntu-24.04
+    name: Audio stage (${{ matrix.cpu }}) builds with -Werror and passes its tests
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cpu: x86_64, os: ubuntu-24.04, library: bin/deckyeq_dsp.so }
+          - { cpu: aarch64, os: ubuntu-24.04-arm, library: bin/deckyeq_dsp-aarch64.so }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,9 +33,9 @@ jobs:
         with:
           python-version: '3.14'
       - name: Compile the stage
-        run: python scripts/build_native.py
+        run: python scripts/build_native.py ${{ matrix.cpu }}
       - name: Check the export
-        run: nm -D --defined-only bin/deckyeq_dsp.so | grep -q ' ladspa_descriptor$'
+        run: nm -D --defined-only ${{ matrix.library }} | grep -q ' ladspa_descriptor$'
       - name: Run the stage's tests
         env:
           DECKYEQ_REQUIRE_NATIVE: '1'

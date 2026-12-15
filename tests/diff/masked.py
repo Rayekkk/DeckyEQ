@@ -6,7 +6,7 @@
 saved or imported hold its random id, so diff.py sees a different SHA-256. Here every file of both sandboxes is
 compared with the case's `ignore` patterns applied to the whole text.
 
-    python3.14 tests/diff/masked.py <case.json> --diff <DeckyReloaded>/tests/compat/diff.py --python <dir> --rust <bin>
+    python3.14 tests/diff/masked.py <case.json> --diff <DeckyKit-RS>/tools/compare/diff.py --python <dir> --rust <bin>
 
 Prints IDENTICAL or each differing file and exits 0 or 1. Answers, events and programs are diff.py's to compare.
 """

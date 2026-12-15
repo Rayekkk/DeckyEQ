@@ -4,6 +4,10 @@ All notable changes to DeckyEQ, newest first.
 
 ## [2.0.0] - 2026-12-15
 
+### ✨ Added
+
+- **Plugin:** runs on ARM (aarch64) SteamOS devices too; not tested on one yet.
+
 ### 🔧 Changed
 
 - **Plugin:** the license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
@@ -16,6 +20,12 @@ All notable changes to DeckyEQ, newest first.
   ("Głośniki" was saved as `G-o-niki.json`, a Japanese or Cyrillic name as `preset.json`). Only characters that
   file systems refuse, such as `/ \ : * ? " < > |`, become `-`. Private-use characters and joiners left without
   the characters they join are dropped, and a long name is cut without splitting an emoji or a letter from its accent.
+- **Presets:** importing a file with thousands of nested levels says "nested too deeply" instead of an internal error
+  about the stack.
+- **Audio:** on a slow microSD card, saving settings no longer delays the reaction to plugging in headphones, nor the
+  panel.
+- **Audio:** a malformed answer from the audio tools while DeckyEQ 1.0's volumes are restored is reported as invalid
+  data, not as an unexpected error.
 
 ## [1.2.0] - 2026-12-08
 

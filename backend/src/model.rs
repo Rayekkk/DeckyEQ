@@ -610,21 +610,6 @@ pub fn decode_import(text: &str) -> Result<Vec<(String, Value)>, Error> {
             MAX_IMPORT_BYTES / 1024
         )));
     }
-    // As deep as Python reads it, on a stack that holds that: the parse and the value it builds (dropping it
-    // recurses too) stay on that thread.
-    std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .stack_size(pyjson::DEEP_STACK)
-            .spawn_scoped(scope, || presets_of(text))
-            .map(|thread| {
-                thread
-                    .join()
-                    .expect("decoding a preset file does not panic")
-            })
-    })?
-}
-
-fn presets_of(text: &str) -> Result<Vec<(String, Value)>, Error> {
     let constant = |_: &str| -> Result<Value, Error> {
         Err(eq_error("Non-finite JSON values are not allowed."))
     };
@@ -641,7 +626,6 @@ fn presets_of(text: &str) -> Result<Vec<(String, Value)>, Error> {
     let options = pyjson::Options {
         constant: Some(&constant),
         pairs: Some(&pairs),
-        max_depth: pyjson::MAX_DEPTH,
     };
     let value = pyjson::loads_with(text.trim_start_matches('\u{feff}'), &options)
         .map_err(|e| eq_error(format!("Invalid preset JSON: {}", py::head(&e.text(), 160))))?;

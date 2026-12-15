@@ -123,7 +123,7 @@ fn stale_revisions_unknown_actions_and_bad_payloads_are_refused() {
                 .action(&json!(["edit"]), &json!({}), &json!(0))
                 .await
                 .unwrap(),
-            "Unexpected error (TypeError). Details are in the Decky log.",
+            "Unknown DeckyEQ action.",
         );
         refused(
             service.set_game(&json!("12x"), &Value::Null).await.unwrap(),
@@ -185,5 +185,98 @@ fn a_panic_in_a_monitor_pass_pauses_audio_and_monitoring_goes_on() {
         assert!(!monitor.is_finished(), "the monitor goes on");
         service.closed.set(true);
         monitor.abort();
+    });
+}
+
+/// Saves of `service` wait until the returned sender sends or is dropped; the receiver hears of each one's start.
+fn slow_card(
+    service: &Service,
+) -> (
+    std::sync::mpsc::Sender<()>,
+    tokio::sync::mpsc::UnboundedReceiver<()>,
+) {
+    let (go, wait) = std::sync::mpsc::channel();
+    let (started, starts) = tokio::sync::mpsc::unbounded_channel();
+    let wait = std::sync::Mutex::new(wait);
+    service.store.borrow_mut().slow = Some(std::sync::Arc::new(move || {
+        let _ = started.send(());
+        let _ = wait
+            .lock()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(20));
+    }));
+    (go, starts)
+}
+
+fn on_disk(dir: &std::path::Path) -> Value {
+    Store::new(&dir.join("settings")).unwrap().load().unwrap()
+}
+
+#[test]
+fn a_slow_card_holds_up_neither_the_panel_nor_the_monitor() {
+    let dir = Scratch::new();
+    let service = service(dir.path());
+    let (go, mut starts) = slow_card(&service);
+    block_on(async {
+        let this = service.clone();
+        let change = tokio::task::spawn_local(async move {
+            this.action(&json!("save_as"), &json!({"name": "Warm"}), &json!(0))
+                .await
+                .unwrap()
+        });
+        starts.recv().await.unwrap();
+        // The write is under way: the sound's lock is free for the monitor, which sees the new settings.
+        drop(service.lock.try_lock().expect("free during the write"));
+        assert_eq!(service.data()["presets"].as_array().unwrap().len(), 1);
+        assert!(!change.is_finished());
+        // Another change waits for its turn.
+        assert!(service.changes.try_lock().is_err());
+        go.send(()).unwrap();
+        assert_eq!(change.await.unwrap()["ok"], json!(true));
+    });
+    assert!(!service.draft_dirty.get());
+    service.store.borrow_mut().slow = None;
+    assert_eq!(on_disk(dir.path()), service.data());
+}
+
+#[test]
+fn a_change_that_cannot_be_saved_is_undone() {
+    let dir = Scratch::new();
+    let service = service(dir.path());
+    let before = service.data();
+    let blocked = dir.path().join("blocked");
+    std::fs::create_dir_all(blocked.join("x")).unwrap();
+    service.store.borrow_mut().path = blocked;
+    let answer =
+        block_on(service.action(&json!("save_as"), &json!({"name": "Warm"}), &json!(0))).unwrap();
+    assert_eq!(
+        answer["error"],
+        json!("Settings could not be saved. Check free space.")
+    );
+    assert_eq!(service.data(), before);
+    assert_eq!(service.revision.get(), 0);
+    assert!(!service.draft_dirty.get());
+}
+
+#[test]
+fn an_unload_during_a_slow_write_still_saves_the_change() {
+    let dir = Scratch::new();
+    let service = service(dir.path());
+    let (go, mut starts) = slow_card(&service);
+    block_on(async {
+        let this = service.clone();
+        let change = tokio::task::spawn_local(async move {
+            this.action(&json!("save_as"), &json!({"name": "Warm"}), &json!(0))
+                .await
+        });
+        starts.recv().await.unwrap();
+        // The loader's stop does not wait for the thread that hangs on the first write.
+        service.store.borrow_mut().slow = None;
+        service.runtime.fake.borrow_mut().take();
+        service.abandon().await;
+        let saved = on_disk(dir.path());
+        assert_eq!(saved["presets"][0]["name"], json!("Warm"));
+        drop(go);
+        let _ = change.await;
     });
 }

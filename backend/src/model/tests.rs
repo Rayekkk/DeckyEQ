@@ -132,15 +132,16 @@ fn bad_import_documents_are_refused() {
 }
 
 #[test]
-fn imports_nest_as_deep_as_python_reads_them() {
-    // Python 3.14 reads as deep as its 8 MiB stack allows, then names the stack used.
+fn a_file_nested_too_deeply_is_refused_in_plain_words() {
     let depth = pyjson::MAX_DEPTH;
     let nested = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
     assert_eq_error(decode_import(&nested), "Unsupported preset file version.");
-    assert_eq_error(
-        decode_import(&"[".repeat(depth + 1)),
-        "Invalid preset JSON: Stack overflow (used 8156 kB) while decoding a JSON array from a unicode string",
-    );
+    for deep in ["[".repeat(depth + 1), "{\"a\":".repeat(40_000)] {
+        assert_eq_error(
+            decode_import(&deep),
+            "Invalid preset JSON: nested too deeply",
+        );
+    }
 }
 
 #[test]

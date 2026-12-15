@@ -30,7 +30,7 @@ use crate::graph::{
     controls, filter_config, neutral, read_controls, same_controls,
 };
 use crate::model::{eq_error, flat_eq, is_eq, is_value_error, node_gone, output_gone, tool_error};
-use crate::storage::{atomic_json, safe_directory};
+use crate::storage::{atomic_json, safe_directory, scratch_json};
 use crate::{py, pyjson};
 
 pub const TOOLS: [&str; 4] = ["pipewire", "pw-cli", "pw-dump", "pactl"];
@@ -61,6 +61,13 @@ const MAX_PENDING: usize = 8;
 /// asyncio's StreamReader limit: a longer line from the event monitor is an error (ValueError in Python).
 const LINE_LIMIT: usize = 65536;
 const UNREACHABLE: &str = "Could not communicate with the desktop audio service.";
+/// The native audio stage in the plugin's folder, for this processor.
+pub const STAGE: &str = if cfg!(target_arch = "aarch64") {
+    "bin/deckyeq_dsp-aarch64.so"
+} else {
+    "bin/deckyeq_dsp.so"
+};
+const INVALID_DATA: &str = "The audio service returned invalid data.";
 
 /// `time.monotonic()`: seconds, offset so that "never" (`-inf`) and "60 s ago at start" compare as on a running system.
 pub fn now() -> f64 {
@@ -404,9 +411,7 @@ impl Runtime {
             owner: py::uuid4_hex(),
             env: RefCell::new(environment()),
             tools,
-            stage_library: dk::fs::realpath(plugin_dir)
-                .join("bin")
-                .join("deckyeq_dsp.so"),
+            stage_library: dk::fs::realpath(plugin_dir).join(STAGE),
             supported,
             reason,
             closing: Cell::new(false),
@@ -552,7 +557,18 @@ impl Runtime {
         {
             return Ok(empty);
         }
-        pyjson::loads(&text).map_err(|_| eq_error("The audio service returned invalid data."))
+        pyjson::loads(&text).map_err(|_| eq_error(INVALID_DATA))
+    }
+
+    /// Every sink pactl lists; its answer must be a list, entries that are not objects are left out.
+    async fn list_sinks(&self) -> Result<Vec<Value>, Error> {
+        match self
+            .json_run("pactl", &["--format=json", "list", "sinks"], None)
+            .await?
+        {
+            Value::Array(sinks) => Ok(sinks.into_iter().filter(Value::is_object).collect()),
+            _ => Err(eq_error(INVALID_DATA)),
+        }
     }
 
     /// `wait_for_change(timeout)`: sleep until pactl reports a sink, card or server change, or the timeout ends. False
@@ -886,45 +902,31 @@ impl Runtime {
 
     async fn set_level(&self, target: &str, level: &Level) -> Result<(), Error> {
         self.put_level(target, level).await?;
-        let sinks = self
-            .json_run("pactl", &["--format=json", "list", "sinks"], None)
-            .await?;
-        let mut found = None;
-        for sink in iterate(&sinks)? {
-            if !sink.is_object() {
-                return Err(Error::new(
-                    "AttributeError",
-                    "object has no attribute 'get'",
-                ));
-            }
-            if get(&sink, "name") == Some(&json!(target)) {
-                found = Some(sink.clone());
-                break;
-            }
-        }
-        match found {
-            Some(sink) if sink_level(&sink)? == *level => Ok(()),
+        let sinks = self.list_sinks().await?;
+        match sinks
+            .iter()
+            .find(|s| get(s, "name") == Some(&json!(target)))
+        {
+            Some(sink) if sink_level(sink)? == *level => Ok(()),
             _ => Err(eq_error("The audio output did not confirm its new volume.")),
         }
     }
 
     /// `_restore_level(entry, sinks)`: true once handled (restored, or the user changed it since); false keeps it until
     /// its device and port return.
-    async fn restore_level(&self, entry: &Value, sinks: &Value) -> Result<bool, Error> {
+    async fn restore_level(&self, entry: &Value, sinks: &[Value]) -> Result<bool, Error> {
         let target = entry["target"].as_str().unwrap_or_default();
         let port = entry["port"].as_str().unwrap_or_default();
-        let mut sink = None;
-        for s in iterate(sinks)? {
-            if s.is_object() && get(&s, "name") == Some(&json!(target)) {
-                sink = Some(s.clone());
-                break;
-            }
-        }
-        let Some(sink) = sink else { return Ok(false) };
-        if !port.is_empty() && active_port(&sink) != port {
+        let Some(sink) = sinks
+            .iter()
+            .find(|s| get(s, "name") == Some(&json!(target)))
+        else {
+            return Ok(false);
+        };
+        if !port.is_empty() && active_port(sink) != port {
             return Ok(false);
         }
-        let actual = sink_level(&sink)?;
+        let actual = sink_level(sink)?;
         if entry["force"] != json!(true) && actual.values != vec![UNITY_VOLUME; actual.values.len()]
         {
             return Ok(true);
@@ -1018,9 +1020,7 @@ impl Runtime {
         let settle = async {
             self.scan().await?;
             let names: Vec<Value> = self.outputs().iter().map(|o| o["name"].clone()).collect();
-            let sinks = self
-                .json_run("pactl", &["--format=json", "list", "sinks"], None)
-                .await?;
+            let sinks = self.list_sinks().await?;
             let mut remaining = vec![];
             for entry in entries {
                 match self.restore_level(&entry, &sinks).await {
@@ -1058,7 +1058,7 @@ impl Runtime {
             Ok::<(), Error>(())
         };
         settle.await.map_err(|e| {
-            if e.is_os() || is_value_error(&e) || matches!(e.name(), "TypeError" | "KeyError") {
+            if e.is_os() || is_value_error(&e) {
                 eq_error("Could not restore audio routing from the previous session.")
             } else {
                 e
@@ -1108,14 +1108,14 @@ impl Runtime {
             }
         }
         if !self.stage_library.is_file() {
-            return Err(eq_error(
-                "DeckyEQ's audio stage (bin/deckyeq_dsp.so) is missing. Reinstall the plugin.",
-            ));
+            return Err(eq_error(format!(
+                "DeckyEQ's audio stage ({STAGE}) is missing. Reinstall the plugin."
+            )));
         }
         self.st.borrow_mut().target = Some(target.to_owned());
         // Started neutral, then moved to the settings like any edit: no cut when WirePlumber links it in.
         let stage = self.stage_library.to_string_lossy();
-        atomic_json(
+        scratch_json(
             &self.config,
             &filter_config(&flat_eq(), target, &self.owner, &stage, 0.0)?,
         )?;
@@ -1520,16 +1520,6 @@ fn serial_of(node: &Value) -> Value {
 
 fn id_text(id: &Value) -> String {
     py::str_of(id)
-}
-
-/// Iterating a JSON value as Python would: a list's items, a dict's keys, a string's characters; else a TypeError.
-fn iterate(value: &Value) -> Result<Vec<Value>, Error> {
-    match value {
-        Value::Array(items) => Ok(items.clone()),
-        Value::Object(map) => Ok(map.keys().map(|k| json!(k)).collect()),
-        Value::String(s) => Ok(s.chars().map(|c| json!(c.to_string())).collect()),
-        _ => Err(Error::new("TypeError", "object is not iterable")),
-    }
 }
 
 /// `_entry(value)`: a legacy restore entry.

@@ -4,7 +4,9 @@
 
 //! Serialized, cancellation-safe application service, independent of the panel (DeckyEQ 1.x `deckyeq/service.py`).
 //!
-//! Every change is a transaction under one lock: audio first, then the disk; a failure restores the previous sound.
+//! Every change is a transaction, one at a time: audio first, then the disk; a failure restores the previous sound.
+//! The sound has its own lock, free while files are read or written, so a slow card never delays the monitor's
+//! reaction to headphones. Always `changes` first, then `lock`.
 //! A transaction runs as its own task, so a call the loader drops never stops it halfway.
 
 use std::cell::{Cell, RefCell};
@@ -97,6 +99,9 @@ pub struct Service {
     error: RefCell<Option<String>>,
     /// Why the running game's sound could not be switched; the toast stays short.
     game_error: RefCell<Option<String>>,
+    /// Held through a change to the settings: an action, a game switch, a save of slider edits.
+    changes: tokio::sync::Mutex<()>,
+    /// Held while the filter is started, changed or stopped.
     lock: tokio::sync::Mutex<()>,
     monitor: RefCell<Option<JoinHandle<()>>>,
     closed: Cell<bool>,
@@ -141,6 +146,7 @@ impl Service {
             message: RefCell::new("EQ is off, so changes are not heard.".into()),
             error: RefCell::new(None),
             game_error: RefCell::new(None),
+            changes: tokio::sync::Mutex::new(()),
             lock: tokio::sync::Mutex::new(()),
             monitor: RefCell::new(None),
             closed: Cell::new(false),
@@ -168,6 +174,7 @@ impl Service {
 
     pub async fn start(self: &Rc<Self>) {
         // Serialized with close(): an unload during startup must not leave routing or a monitor behind.
+        let _change = self.changes.lock().await;
         let _guard = self.lock.lock().await;
         if self.closed.get() {
             return;
@@ -177,7 +184,7 @@ impl Service {
             let mut updated = self.data();
             switch_scope(&mut updated, "");
             *self.data.borrow_mut() = updated.clone();
-            let _ = self.store.borrow().save(&updated); // The next save writes it; the sound is right either way.
+            let _ = self.write(updated).await; // The next save writes it; the sound is right either way.
         }
         if self.runtime.supported {
             let result = async {
@@ -575,7 +582,7 @@ impl Service {
     }
 
     async fn switch_game(self: &Rc<Self>, game: Option<Value>) -> Value {
-        let _guard = self.lock.lock().await;
+        let _change = self.changes.lock().await;
         if self.closed.get() {
             return json!({"ok": false, "error": UNLOADING});
         }
@@ -657,7 +664,7 @@ impl Service {
         payload: &Value,
         revision: &Value,
     ) -> Value {
-        let _guard = self.lock.lock().await;
+        let _change = self.changes.lock().await;
         match self.act(action, payload, revision).await {
             Ok(answer) => answer,
             // Reported to the panel, never a raw error to the loader.
@@ -720,6 +727,7 @@ impl Service {
             ));
         }
         if action == "refresh" {
+            let _guard = self.lock.lock().await;
             if let Err(e) = self.sync(&self.data(), 0.0).await {
                 if is(&e, "ToolError") {
                     self.owe();
@@ -739,13 +747,6 @@ impl Service {
             return Ok(json!({"ok": true, "state": self.snapshot(), "path": path}));
         }
         let name = match action {
-            Value::Array(_) | Value::Object(_) => {
-                let kind = if action.is_array() { "list" } else { "dict" };
-                return Err(Error::new(
-                    "TypeError",
-                    format!("unhashable type: '{kind}'"),
-                ));
-            }
             Value::String(name) if HANDLERS.contains(&name.as_str()) => name.clone(),
             _ => return Err(eq_error("Unknown DeckyEQ action.")),
         };
@@ -758,7 +759,7 @@ impl Service {
     }
 
     /// `_commit(updated, backup)`: apply a validated state to audio, then to disk; any failure restores the previous
-    /// sound. Slider edits (backup false) are saved DRAFT_SAVE_SECONDS after the last one.
+    /// sound. Slider edits (backup false) are saved DRAFT_SAVE_SECONDS after the last one. The caller holds `changes`.
     async fn commit(self: &Rc<Self>, updated: Value, backup: bool) -> Result<(), Error> {
         let old = self.data();
         if py::eq(&updated, &old) {
@@ -773,6 +774,7 @@ impl Service {
                 .collect(),
             false => vec![],
         };
+        let mut guard = Some(self.lock.lock().await);
         let draft_only =
             !audio.is_empty() && audio.iter().all(|k| *k == "working" || *k == "boost");
         let phase = self.phase.borrow().clone();
@@ -792,7 +794,18 @@ impl Service {
                 self.sync(&updated, 0.0).await?;
             }
             if backup {
-                self.store.borrow().save(&updated)?;
+                // Already the settings for the monitor, which may look at the outputs during the write, and for an
+                // unload, which then writes them itself.
+                *self.data.borrow_mut() = updated.clone();
+                let unsaved = self.draft_dirty.replace(true);
+                guard = None;
+                let written = self.write(updated.clone()).await;
+                guard = Some(self.lock.lock().await);
+                if let Err(e) = written {
+                    *self.data.borrow_mut() = old.clone();
+                    self.draft_dirty.set(unsaved);
+                    return Err(e);
+                }
                 let mut store = self.store.borrow_mut();
                 if store
                     .warning
@@ -830,6 +843,7 @@ impl Service {
             }
             return Err(eq_error(e.shown()));
         }
+        drop(guard);
         *self.data.borrow_mut() = updated;
         self.revision.set(self.revision.get() + 1);
         self.cancel_draft();
@@ -838,8 +852,10 @@ impl Service {
             let this = self.clone();
             *self.draft_task.borrow_mut() = Some(tokio::task::spawn_local(async move {
                 sleep(DRAFT_SAVE_SECONDS).await;
-                let _guard = this.lock.lock().await;
-                this.save_draft();
+                let _change = this.changes.lock().await;
+                this.draft_task.borrow_mut().take(); // never aborts itself: only forgets the handle
+                let saved = this.write(this.data()).await;
+                this.draft_saved(saved);
             }));
         }
         Ok(())
@@ -851,11 +867,20 @@ impl Service {
         }
     }
 
+    /// Writes the settings off the plugin's thread: on a slow card the panel and the monitor go on meanwhile.
+    async fn write(&self, data: Value) -> Result<(), Error> {
+        let store = self.store.borrow().clone();
+        dk::blocking(move || store.save(&data)).await
+    }
+
+    /// Saves the slider edits at once, for an unload.
     fn save_draft(&self) {
-        self.draft_task.borrow_mut().take(); // never aborts itself: only forgets the handle
-        let data = self.data();
         // Bound first: an `if let` scrutinee's borrow lasts through its block, and the block borrows mutably.
-        let saved = self.store.borrow().save(&data);
+        let saved = self.store.borrow().save(&self.data());
+        self.draft_saved(saved);
+    }
+
+    fn draft_saved(&self, saved: Result<(), Error>) {
         if let Err(e) = saved {
             let warning = format!("{DRAFT_WARNING}{}", e.shown());
             if self.store.borrow().warning.as_deref() != Some(warning.as_str()) {
@@ -1110,6 +1135,7 @@ impl Service {
         if self.draft_dirty.get() {
             self.save_draft();
         }
+        let _change = self.changes.lock().await;
         let _guard = self.lock.lock().await;
         self.cancel_draft();
         if self.draft_dirty.get() {

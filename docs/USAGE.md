@@ -174,7 +174,7 @@ The two tone sliders are additional shelves; their effects add to the ten bands.
 The curve shows their combined response, not a measured speaker response.
 
 After the filters, both channels pass DeckyEQ's own stereo stage, a small LADSPA
-plugin shipped as `bin/deckyeq_dsp.so` (source: `native/deckyeq_dsp.c`). It applies
+plugin shipped as `bin/deckyeq_dsp.so` (ARM: `bin/deckyeq_dsp-aarch64.so`; source: `native/deckyeq_dsp.c`). It applies
 the **Input level** (minus any automatic headroom) and **Volume boost** (0 to +12 dB),
 then **Stereo width** (mid/side: 0% is mono, 100% unchanged, 200% twice the side
 signal), all gliding over about 10 ms instead of stepping, and finally a two-band
@@ -320,7 +320,7 @@ Build dependencies: Node.js 20+ / npm, Python 3.14, rustup (the toolchain
 `backend/rust-toolchain.toml` pins) and gcc for the native audio stage (on Windows,
 gcc and Python inside WSL; `scripts/build_native.py` calls it). These are
 **development** requirements; users install the prebuilt ZIP, which contains the
-compiled x86-64 backend and library. `tests/test_dsp.py` drives the library through its LADSPA
+compiled backend and library for x86_64 and aarch64. `tests/test_dsp.py` drives the library through its LADSPA
 interface on Linux (ceiling, delay, width, distortion of a boosted bass tone).
 
 ```sh
@@ -331,7 +331,7 @@ npm run check
 Individual commands: `npm run typecheck`, `npm run test:copies` (the files taken from
 DeckyKit-RS match its tag), `npm run test:backend` (the native stage and RPC
 contract; on Windows also in WSL), `npm run test:rust` (format, clippy, the backend's tests on Windows and Linux, cargo deny), `npm run test:frontend`,
-`npm run build` (the panel and `bin/backend-x86_64`), `npm run package`. The build checks
+`npm run build` (the panel and the backend for both processors), `npm run package`. The build checks
 the bundle (nothing imported, only shipped sources such
 as `src/` in it, so the browser preview never is). The build, check and
 package scripts come from [DeckyKit-RS](https://github.com/Rayekkk/DeckyKit-RS), which all my

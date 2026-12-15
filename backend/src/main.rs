@@ -3,7 +3,7 @@
 // Copyright (c) 2026 Rayek
 
 //! DeckyEQ - a live equalizer for handheld speakers: a PipeWire filter in front of the chosen output, with its own
-//! limiter and stereo width in the native stage (`bin/deckyeq_dsp.so`, unchanged).
+//! limiter and stereo width in the native stage (`native/deckyeq_dsp.c`).
 //!
 //! Every RPC answers `{ok, error?, state?, ...}` (DeckyKit D2): `state` is the service's snapshot. Every answer, file and
 //! program call is the one DeckyEQ 1.x (Python) gave, so settings, presets and the panel carry over.
@@ -79,7 +79,7 @@ impl Eq {
         // that never asks for root, with the native stage.
         let mut config = Config::new(REPOSITORY, "DeckyEQ", "DeckyEQ", &current, &home);
         config.package_name = Some("deckyeq".into());
-        config.required.push("bin/deckyeq_dsp.so".into());
+        config.required.push(runtime::STAGE.into());
         config.flags = Some(vec![]);
         config.uploader = Some("github-actions[bot]".into());
         Self {

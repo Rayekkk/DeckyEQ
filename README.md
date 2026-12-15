@@ -53,7 +53,7 @@ and uninstalling brings the sound back to normal at the same volume.
 | **Plugin loader** | [Decky Loader](https://decky.xyz) |
 | **Extra packages** | None, and no root access |
 
-Not checked on the device yet: headphones and Bluetooth.
+Processors: x86_64 and ARM (aarch64). Not checked on a device yet: headphones, Bluetooth and any ARM device.
 
 ## Installation
 

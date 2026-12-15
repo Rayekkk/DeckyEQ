@@ -243,7 +243,7 @@ to another output, EQ waits. If the filter stops for any reason, playback contin
 output directly at your volume. Disabling or unloading the plugin stops the filter and keeps
 your presets.
 
-After PipeWire's built-in filters, DeckyEQ's own small audio stage (`bin/deckyeq_dsp.so`, built
+After PipeWire's built-in filters, DeckyEQ's own small audio stage (`bin/deckyeq_dsp.so`, on ARM `bin/deckyeq_dsp-aarch64.so`, built
 from `native/deckyeq_dsp.c`) applies the input level, the volume boost and the stereo width,
 then a two-band limiter. The bass below 150 Hz has its own limiter, so a loud bass note turns
 down only the bass, not voices; a second limiter holds the whole signal at -1 dBFS. Below
@@ -260,8 +260,8 @@ headroom and output recovery in detail.
 
 ## Development
 
-Requires Node.js 24, Python 3.14 (the version Decky Loader 3.3.1 and SteamOS use), rustup and
-gcc (on Windows: WSL with gcc and python3.14, which `npm run test:backend` and `npm run test:rust` also use
+Requires Node.js 24, Python 3.14 (the version Decky Loader 3.3.1 and SteamOS use), rustup,
+gcc and gcc-aarch64-linux-gnu (on Windows: WSL with them and python3.14, which `npm run test:backend` and `npm run test:rust` also use
 for the Linux tests). The backend is written in Rust (`backend/`); version 1.2.0 was the last
 with a Python backend.
 
@@ -272,7 +272,7 @@ npm run test:copies    # the files taken from DeckyKit-RS match its tag
 npm run test:backend   # native stage and RPC contract tests (on Windows also in WSL)
 npm run test:rust      # the backend: format, clippy, tests on Windows and Linux, cargo deny
 npm run test:frontend  # UI and lifecycle regressions
-npm run build          # compile and check the frontend, build bin/backend-x86_64
+npm run build          # compile and check the frontend, build the backend for x86_64 and aarch64
 npm run package        # build the native stage, then artifacts/DeckyEQ-<version>.zip
 ```
 

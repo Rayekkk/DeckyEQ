@@ -4,6 +4,7 @@
 // The ordering that keeps the volume safe, and parsers of tool output; tests/diff replays whole sessions against 1.2.0
 // with fake PipeWire tools.
 use super::*;
+use crate::py::Scratch;
 
 fn runtime(dir: &Path) -> Runtime {
     let mut runtime = Runtime::new(&dir.join("runtime"), dir).unwrap();
@@ -190,4 +191,42 @@ fn events_and_registry_misses_are_recognised() {
 fn only_the_audio_tools_are_required() {
     // python3 was 1.2.0's own interpreter; the native backend never runs it
     assert_eq!(TOOLS, ["pipewire", "pw-cli", "pw-dump", "pactl"]);
+}
+
+#[test]
+fn broken_answers_from_the_audio_tools_are_named_as_such() {
+    let dir = Scratch::new();
+    let runtime = runtime(dir.path());
+    let level = Level {
+        values: vec![30000],
+        mute: false,
+    };
+    let answer = Rc::new(RefCell::new(String::new()));
+    let given = answer.clone();
+    *runtime.fake.borrow_mut() = Some(Rc::new(move |_: &str, args: &[String]| {
+        Ok(match args.contains(&"list".to_owned()) {
+            true => given.borrow().clone(),
+            false => String::new(),
+        })
+    }));
+    let set = |text: &str| {
+        *answer.borrow_mut() = text.to_owned();
+        block_on(runtime.set_level("alsa_output.speakers", &level))
+    };
+    for broken in ["5", "null", "{\"name\": 1}", "\"text\"", "[1"] {
+        let e = set(broken).unwrap_err();
+        assert_eq!(
+            (e.name(), e.message()),
+            ("EQError", INVALID_DATA),
+            "{broken}"
+        );
+    }
+    // An entry that is no sink is passed over, the sink after it is still found.
+    set(
+        r#"[7, null, {"name": "alsa_output.speakers", "mute": false, "channel_map": "mono",
+              "volume": {"mono": {"value": 30000}}}]"#,
+    )
+    .unwrap();
+    let e = set("[7]").unwrap_err();
+    assert_eq!(e.name(), "EQError", "{e}");
 }

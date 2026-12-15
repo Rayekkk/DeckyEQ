@@ -1,17 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
-"""The native stereo stage (bin/deckyeq_dsp.so), driven through its LADSPA ABI."""
+"""The native stereo stage for this processor, driven through its LADSPA ABI."""
 import ctypes
 import json
 import math
 import operator
 import os
+import platform
 import random
 import sys
 import unittest
 from pathlib import Path
 
-LIBRARY = Path(__file__).resolve().parent.parent / "bin" / "deckyeq_dsp.so"
+LIBRARY = Path(__file__).resolve().parent.parent / "bin" / (
+    "deckyeq_dsp-aarch64.so" if platform.machine() == "aarch64" else "deckyeq_dsp.so")
 RATE = 48000
 IN_L, IN_R, OUT_L, OUT_R, LEVEL, WIDTH, CEILING, RELEASE, GAIN, REDUCTION, LATENCY = range(11)
 
@@ -124,7 +126,7 @@ class StageTests(unittest.TestCase):
         if not LIBRARY.is_file():
             # The shared CI's backend job builds no native code; native.yml builds it and requires these tests.
             if os.environ.get("DECKYEQ_REQUIRE_NATIVE") != "1":
-                self.skipTest("bin/deckyeq_dsp.so is not built (npm run build:native)")
+                self.skipTest(f"bin/{LIBRARY.name} is not built (npm run build:native)")
             self.fail(f"{LIBRARY} is missing; run python scripts/build_native.py first.")
         self.stages = []
 

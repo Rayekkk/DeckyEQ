@@ -12,32 +12,27 @@
 //!   (not a number in range, not a name, not equal to any text), and `str()` gives `inf` as Python does.
 //! - A lone surrogate (`"\ud800"`) becomes U+0000: names refuse both with the same text, and Rust strings cannot hold
 //!   a surrogate.
-//! - Nesting deeper than [`Options::max_depth`] is Python's RecursionError. Python 3.14 stops where its stack runs
-//!   out, after [`MAX_DEPTH`] levels with an 8 MiB stack (the text names the stack used, here always as measured
-//!   there); a parse that may go that deep needs a thread with a large stack ([`DEEP_STACK`]).
+//! - Nesting deeper than [`MAX_DEPTH`] is refused; Python read on until its stack ran out.
 
 use serde_json::{Map, Number, Value};
 
-/// The deepest nesting Python 3.14's C scanner reads with an 8 MiB stack (measured in WSL, as arrays and objects).
-pub const MAX_DEPTH: usize = 57_952;
-/// A stack that holds [`MAX_DEPTH`] levels in a debug build, with room to spare (only the pages used are mapped).
-pub const DEEP_STACK: usize = 512 << 20;
-/// Nesting allowed when parsing on the plugin's own thread (the audio tools' answers nest a few levels).
-pub const SHALLOW_DEPTH: usize = 512;
+/// Preset files and the audio tools' answers nest a few levels; this many fit on any thread's stack.
+pub const MAX_DEPTH: usize = 128;
 
-/// What went wrong: a `JSONDecodeError` (a `ValueError`), the hook's own error, or `RecursionError`.
+/// What went wrong: a `JSONDecodeError`, the hook's own error, or nesting past [`MAX_DEPTH`].
 #[derive(Debug, PartialEq)]
 pub enum Fail {
     Decode(String),
     Hook(dk::Error),
-    Recursion(String),
+    TooDeep,
 }
 
 impl Fail {
     /// `str(exc)`.
     pub fn text(&self) -> String {
         match self {
-            Fail::Decode(text) | Fail::Recursion(text) => text.clone(),
+            Fail::Decode(text) => text.clone(),
+            Fail::TooDeep => "nested too deeply".into(),
             Fail::Hook(e) => e.message().to_owned(),
         }
     }
@@ -76,7 +71,6 @@ pub type Pairs = dyn Fn(Vec<(String, Value)>) -> Result<Value, dk::Error>;
 pub struct Options<'a> {
     pub constant: Option<&'a Constant>,
     pub pairs: Option<&'a Pairs>,
-    pub max_depth: usize,
 }
 
 /// `json.loads(text)`.
@@ -86,7 +80,6 @@ pub fn loads(text: &str) -> Result<Value, Fail> {
         &Options {
             constant: None,
             pairs: None,
-            max_depth: SHALLOW_DEPTH,
         },
     )
 }
@@ -167,8 +160,8 @@ impl Parser<'_> {
                 let (text, end) = self.string(i + 1)?;
                 Ok((Value::String(text), end))
             }
-            b'{' => self.nested("object", |p| p.object(i + 1)),
-            b'[' => self.nested("array", |p| p.array(i + 1)),
+            b'{' => self.nested(|p| p.object(i + 1)),
+            b'[' => self.nested(|p| p.array(i + 1)),
             b'n' if word("null") => Ok((Value::Null, i + 4)),
             b't' if word("true") => Ok((Value::Bool(true), i + 4)),
             b'f' if word("false") => Ok((Value::Bool(false), i + 5)),
@@ -183,14 +176,10 @@ impl Parser<'_> {
 
     fn nested(
         &mut self,
-        kind: &str,
         f: impl FnOnce(&mut Self) -> Result<(Value, usize), Stop>,
     ) -> Result<(Value, usize), Stop> {
-        if self.depth >= self.options.max_depth {
-            return Err(Fail::Recursion(format!(
-                "Stack overflow (used 8156 kB) while decoding a JSON {kind} from a unicode string"
-            ))
-            .into());
+        if self.depth >= MAX_DEPTH {
+            return Err(Fail::TooDeep.into());
         }
         self.depth += 1;
         let result = f(self);

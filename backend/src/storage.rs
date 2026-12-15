@@ -88,7 +88,20 @@ fn make_dirs_default(path: &Path) -> Result<(), Error> {
     }
 }
 
-/// `atomic_json(path, value)`: a private JSON file with no last-good copy (the filter's config, the 1.0 journal).
+/// The filter's private config, written anew for every start. Not flushed to the card: nobody reads it after a reboot,
+/// and a slow card must not delay the filter when an output changes.
+pub fn scratch_json(path: &Path, value: &Value) -> Result<(), Error> {
+    safe_directory(path.parent().unwrap_or(Path::new("/")))?;
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+        _ => {}
+    }
+    let text = format!("{}\n", dk::json::dumps(value, Some(2)));
+    put_new(path, text.as_bytes())?;
+    Ok(())
+}
+
+/// `atomic_json(path, value)`: a private JSON file with no last-good copy (the 1.0 journal).
 pub fn atomic_json(path: &Path, value: &Value) -> Result<(), Error> {
     safe_directory(path.parent().unwrap_or(Path::new("/")))?;
     let text = format!("{}\n", dk::json::dumps(value, Some(2)));
@@ -117,11 +130,15 @@ fn check(value: &Value) -> Result<(), String> {
 }
 
 /// The settings file and its last-good copy.
+#[derive(Clone)]
 pub struct Store {
     pub path: PathBuf,
     backup: PathBuf,
     /// Shown in the panel until the next save.
     pub warning: Option<String>,
+    /// Runs at the start of every save, on its thread: a slow card for the tests.
+    #[cfg(test)]
+    pub slow: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl Store {
@@ -140,6 +157,8 @@ impl Store {
             path,
             backup,
             warning: None,
+            #[cfg(test)]
+            slow: None,
         })
     }
 
@@ -174,6 +193,10 @@ impl Store {
     }
 
     pub fn save(&self, state: &Value) -> Result<(), Error> {
+        #[cfg(test)]
+        if let Some(slow) = &self.slow {
+            slow();
+        }
         let state = validate_state(state)?;
         // The file, then its last-good copy; a failed write never changes live state. No path in the message.
         dk::fs::write_json(
@@ -430,6 +453,15 @@ fn cut(chars: &[char], n: usize) -> usize {
 
 /// O_EXCL and O_NOFOLLOW, 0600: an export never replaces a file; written and synced, removed when that fails.
 fn create_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let synced = put_new(path, data)?.sync_all();
+    if synced.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    synced
+}
+
+/// A new private file with `data`; nothing is left of one that could not be written whole.
+fn put_new(path: &Path, data: &[u8]) -> std::io::Result<std::fs::File> {
     use std::io::Write;
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -439,19 +471,40 @@ fn create_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
         options.mode(0o600).custom_flags(nix::libc::O_NOFOLLOW);
     }
     let mut file = options.open(path)?;
-    let written = file
-        .write_all(data)
-        .and_then(|()| file.flush())
-        .and_then(|()| file.sync_all());
-    if written.is_err() {
+    if let Err(e) = file.write_all(data) {
         let _ = std::fs::remove_file(path);
+        return Err(e);
     }
-    written
+    Ok(file)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_filter_config_is_replaced_and_stays_private() {
+        let dir = crate::py::Scratch::new();
+        let path = dir.path().join("runtime").join("deckyeq.conf");
+        for n in [1, 2] {
+            scratch_json(&path, &serde_json::json!({"n": n})).unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(text, format!("{{\n  \"n\": {n}\n}}\n"));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+            // A link in its place is replaced, never written through.
+            let other = dir.path().join("other");
+            std::fs::write(&other, "mine").unwrap();
+            std::fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink(&other, &path).unwrap();
+            scratch_json(&path, &serde_json::json!({})).unwrap();
+            assert_eq!(std::fs::read_to_string(&other).unwrap(), "mine");
+        }
+    }
 
     #[test]
     fn slugs_keep_unicode() {

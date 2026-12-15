@@ -23,7 +23,7 @@ what runs.
 
 - `main`: every method with missing, extra and wrong arguments; every refusal (revisions, actions, payloads, names,
   game ids, paths outside the home, and broken preset files: each of Python's JSON error texts and positions,
-  nesting as deep as Python reads it); EQ turned on (the filter started neutral, then moved to the settings); edits
+  deep nesting); EQ turned on (the filter started neutral, then moved to the settings); edits
   that lower the level before the filters change and raise it only after they are read back; presets selected (one
   with a volume boost), reverted, reset, saved, renamed, deleted; exports (one file, the library, another folder);
   a game's own sound switched on, edited, left, forgotten; the output switched to the headset with Speakers only (the
@@ -55,15 +55,18 @@ replaced every character outside A-Z, a-z, 0-9, _ and - with `-`). Both exports 
 the paths in those three answers and the three files under both names, and `masked.py` the same three files (their
 bytes are identical). Every other answer and file is identical.
 
+Also intended, in `main`: an action that is not a name (a list, a map) is an unknown action (1.2.0: an unexpected
+`TypeError`), and a preset file nested more than 128 levels deep is "nested too deeply" (1.2.0 read on until its stack
+ran out, then showed the interpreter's own text about it).
+
 Known differences from 1.2.0, not in the cases:
 
-- A preset file nested deeper than Python's stack allows: Python 3.14 stops where its stack runs out (57952 levels
-  with an 8 MiB stack) and names the stack it used; the Rust backend stops at 57952 levels and names 8156 kB. Run
-  diff.py with Ubuntu's `/usr/bin/python3.14` (3.14.8): a python-build-standalone 3.14.10 (uv) reads 60000 levels,
-  so the 60000-level preset of `main` then differs too.
 - Integers beyond 64 bits in a preset file are read as floats (every number DeckyEQ reads must be far smaller, so the
   answer is the same); a lone surrogate (`"\ud800"`) in a preset file is read as U+0000 (both are refused as names).
-- The audio tools' JSON nested deeper than 512 levels is "invalid data"; 1.2.0 read it.
+- The audio tools' JSON nested deeper than 128 levels is "invalid data"; 1.2.0 read it. An answer that is JSON but no
+  list of sinks is "invalid data" too, and entries that are no sinks are skipped; 1.2.0 failed with an unexpected error.
+- Settings are written on another thread and the sound's lock is free meanwhile; 1.2.0 stopped until the card was done.
+- The filter's config is written without a flush to the card: it is written anew for every start.
 - `pw-dump` objects whose `info` or `params` are not maps are skipped; 1.2.0 failed with an unexpected error.
 - The filter runs in its own process group; 1.2.0 started it in its own session (no terminal either way).
 - An unexpected error is named `PanicException` (a bug in the Rust code) instead of Python's own exception class.
