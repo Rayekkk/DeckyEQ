@@ -25,24 +25,22 @@ were muted, so levels were recorded at the filter's output; no listening test ye
 
 ## 2.0.0 (2026-12-14): the backend in Rust
 
-Device: Legion Go 2, DeckyReloaded and Decky Loader 3.3.1, installed through each loader's
-installer over 1.2.0. The audio path (the PipeWire graph, the native stage) is unchanged. Tested
+Device: Legion Go 2, Decky Loader 3.3.1, installed through Decky's installer over 1.2.0. The audio path (the PipeWire graph, the native stage) is unchanged. Tested
 with the speakers muted at volume 0; no listening test yet.
 
 - `npm run check` passes on Windows (the backend's tests also in WSL). `tests/diff/` gives the
   same answers, files and program calls as 1.2.0 in eight cases (see its README).
-- Update from 1.2.0 on both loaders: settings file untouched, EQ active on the speakers, one
+- Update from 1.2.0: settings file untouched, EQ active on the speakers, one
   filter, one `pactl subscribe`, one DeckyEQ node, Steam's output and volumes unchanged.
 - Every panel action through the loader (edit, select, reset, save as, rename, save, export,
   export all, import, delete, a game's own sound, forget, Reconnect, output, EQ off and on, the
   update check): all answered `ok`.
 - `systemctl --user restart pipewire`: the filter was rebuilt by itself, one DeckyEQ node.
-- Uninstall on Decky Loader: no filter, no `pactl subscribe` and no DeckyEQ node left; settings kept.
-- Back to 1.2.0 on both loaders: 1.2.0 reads the settings 2.0.0 wrote; the original settings
+- Uninstall: no filter, no `pactl subscribe` and no DeckyEQ node left; settings kept.
+- Back to 1.2.0: 1.2.0 reads the settings 2.0.0 wrote; the original settings
   restored byte for byte.
 - `measure-plugin.py`, `get_status`, 3 runs (Python 1.2.0 → Rust 2.0.0):
-  DeckyReloaded start 389 → 294 ms, PSS 20.7 → 15.2 MiB, call p95 1.3 → 1.8 ms;
-  Decky Loader start 2140 → 2138 ms, PSS 35.6 → 37.6 MiB (the shim 24.2 MiB), p95 2.5 → 2.7 ms.
+  start 2140 → 2138 ms, PSS 35.6 → 37.6 MiB (the shim 24.2 MiB), p95 2.5 → 2.7 ms.
 
 ## 1.2.0 (2026-12-08)
 
