@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 /** Browser-only adapter. Production externalizes @decky/ui to Decky's native controls. */
-import { cloneElement, ReactElement, ReactNode, useEffect, useState } from "react";
+import { cloneElement, Component, ReactElement, ReactNode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 export const staticClasses = { Title: "preview-title" };
@@ -81,6 +81,12 @@ export const ConfirmModal = ({ strTitle, strDescription, strOKButtonText, strCan
     <button disabled={bOKDisabled} onClick={() => { onOK?.(); closeModal?.(); }}>{strOKButtonText}</button>
     {strMiddleButtonText && <button onClick={() => { onMiddleButton?.(); closeModal?.(); }}>{strMiddleButtonText}</button>}
     <button onClick={() => { onCancel?.(); closeModal?.(); }}>{strCancelButtonText}</button></div>;
+/** Like Steam's: draws `fallback` in place of content that threw. */
+export class ErrorBoundary extends Component<{ children?: ReactNode; fallback?(error: Error): ReactNode }, { error?: Error }> {
+  state: { error?: Error } = {};
+  static getDerivedStateFromError = (error: Error) => ({ error });
+  render() { return this.state.error ? this.props.fallback?.(this.state.error) : this.props.children; }
+}
 export function showModal(element: ReactNode, _parent?: unknown, props: { fnOnClose?(): void } = {}) {
   const host = document.createElement("div"); host.className = "preview-modal-host"; document.body.append(host);
   const root = createRoot(host);

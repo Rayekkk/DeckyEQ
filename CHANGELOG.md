@@ -16,6 +16,11 @@ All notable changes to DeckyEQ, newest first.
 
 ### 🐛 Fixed
 
+- **Plugin:** after Decky crashed or was killed, EQ starts again with Decky instead of waiting for the old backend until
+  the console restarts.
+- **Plugin:** when the backend stopped, the panel says so at once and tells you to restart Decky.
+- **Curve editor:** if a Steam update breaks the full-screen editor or a name window, it closes with a message instead of
+  covering Steam's whole screen with an error.
 - **Presets:** an exported preset's file name keeps the letters of its name in any language and its emoji
   ("Głośniki" was saved as `G-o-niki.json`, a Japanese or Cyrillic name as `preset.json`). Only characters that
   file systems refuse, such as `/ \ : * ? " < > |`, become `-`. Private-use characters and joiners left without

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
-import { ReactElement, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { DialogBody, DialogButton, DialogFooter, DropdownItem, Focusable,
-  PanelSection, PanelSectionRow, showModal, ShowModalProps, SliderField, ToggleField } from "@decky/ui";
+  PanelSection, PanelSectionRow, showModal, ShowModalResult, SliderField, ToggleField } from "@decky/ui";
 import { version as built } from "../package.json";
 import { AboutPage, UpdateController, UpdateSection, UpdateBanner } from "@rayek/deckykit/frontend/about";
 import { Controller } from "./controller";
@@ -12,7 +12,7 @@ import { bandHz, pairs, setFiveBands, shown, useFiveBands, withBand, withPairGai
 import { cloneEQ, db, formatHz, limits, Output } from "./types";
 import { boostNote, FileUI, GainSlider, iconPaths, nameError, NameModal, Page,
   phases, POLL_MS, presetOptions, Redraw, Run, Section, styles, titles, Toggle } from "./shared";
-import { ActionButton, colors, confirmAction, detailsRows, infoRow, PageHeader, PageShell, SectionLink, staleNote, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
+import { ActionButton, colors, confirmAction, detailsRows, infoRow, openWindow, PageHeader, PageShell, SectionLink, staleNote, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
 
 const FORGET = "Its own sound settings are deleted. The game uses your everyday sound again.";
 
@@ -232,8 +232,8 @@ export function App({ controller, files, updates, visible = true, toast }: {
   const latest = useRef<Page | null>(null);
   const modals = useRef(new Set<{ Close(): void }>());
   useEffect(() => () => modals.current.forEach(modal => modal.Close()), []);  // An unloaded plugin leaves no dialog open.
-  const show = (element: ReactElement, props: ShowModalProps = {}) => {
-    const modal = showModal(element, undefined, { ...props, fnOnClose: () => { modals.current.delete(modal); } });
+  const track = (open: (fnOnClose: () => void) => ShowModalResult) => {
+    const modal = open(() => { modals.current.delete(modal); });
     modals.current.add(modal);
   };
   const [picking, setPicking] = useState(false);
@@ -277,7 +277,8 @@ export function App({ controller, files, updates, visible = true, toast }: {
     setSection(next);
   };
   const confirm = (heading: string, description: string, action: () => void, ok: string, destructive = false, toggle?: Redraw) =>
-    void confirmAction(heading, description, ok, action, { destructive, onCancel: () => reset(toggle), show });
+    void confirmAction(heading, description, ok, action, { destructive, onCancel: () => reset(toggle),
+      show: element => track(fnOnClose => showModal(element, undefined, { fnOnClose })) });
   const notify = (text: string) => toast?.(text);
   // Carries the sound this render showed: a dialog confirmed after a game switched it is refused.
   const runIn = (scope: string): Run => (action, payload, toggle) => void controller.action(action, { ...payload, scope }).then(result => {
@@ -286,14 +287,14 @@ export function App({ controller, files, updates, visible = true, toast }: {
   const run = runIn(state.scope);
   // A dialog hides the QAM: a refused name reopens it with what was typed and the reason.
   const named = (title: string, ok: string, action: "save_as" | "rename", initial = "", error?: string) => {
-    show(<NameModal title={title} ok={ok} initial={initial} error={error} onSubmit={async name => {
+    track(fnOnClose => openWindow(title, close => <NameModal closeModal={close} title={title} ok={ok} initial={initial} error={error} onSubmit={async name => {
       // Like run: the sound this render showed; a game that switched it meanwhile gets the save refused.
       const result = await controller.action(action, action === "rename" ? { name, id: preset.id } : { name, scope: state.scope });
       if (result.ok) return;
       const reason = result.error || "The operation failed.";
       if (nameError(reason)) named(title, ok, action, name, reason);
       else notify(reason);  // e.g. a full library or a switched sound: another name would not fix it.
-    }} />);
+    }} />, { fnOnClose }));
   };
   const page: Page = {
     controller, snapshot, preset, locked, confirm, run, notify, resets, five, named,
@@ -309,8 +310,9 @@ export function App({ controller, files, updates, visible = true, toast }: {
     discard: () => confirm("Discard changes?", `Unsaved changes are lost and the saved “${preset.name}” comes back.`,
       () => run("revert", { id: preset.id }), "Discard", true),
     graph: <CurveGraph eq={state.working} five={five} disabled={locked} selected={graphBand} select={setGraphBand} edit={controller.edit} />,
-    openFull: () => show(<FullEditor controller={controller} page={() => latest.current!} />,
-      { strTitle: "Curve editor", bNeverPopOut: true }),
+    openFull: () => track(fnOnClose => openWindow("Curve editor",
+      close => <FullEditor controller={controller} page={() => latest.current!} closeModal={close} />,
+      { strTitle: "Curve editor", bNeverPopOut: true, fnOnClose })),
   };
   latest.current = page;
   const pick = async (kind: "import" | "export") => {

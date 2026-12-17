@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../src/App";
 import { Controller } from "../src/controller";
+import { toaster } from "../preview/decky-api";
 import { PreviewEngine } from "../preview/engine";
 import { setFiveBands } from "../src/pairs";
 import { flatEQ, limits } from "../src/types";
@@ -283,6 +284,21 @@ it("closes its dialogs and the full-size editor when the plugin unloads", async 
   await screen.findByRole("dialog", { name: "Save as new preset" });
   expect(document.querySelectorAll(".preview-modal-host")).toHaveLength(3);
   rendered.unmount();
+  expect(document.querySelector(".preview-modal-host")).toBeNull();
+});
+
+it("closes a full-size editor that fails while drawing and says so, instead of Steam's error page", async () => {
+  const { controller } = await setup();
+  open("Equalizer");
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const said = vi.spyOn(toaster, "toast");
+  const broken = { ...controller.getSnapshot(), snapshot: {} as never };
+  // Only the window's first read fails: the panel behind it keeps its own copy of the state.
+  const read = vi.spyOn(controller, "getSnapshot").mockReturnValue(broken);
+  try {
+    fireEvent.click(button("Edit full screen"));
+    await waitFor(() => expect(said).toHaveBeenCalledWith({ title: "Curve editor", body: "This window could not be shown." }));
+  } finally { read.mockRestore(); vi.restoreAllMocks(); }
   expect(document.querySelector(".preview-modal-host")).toBeNull();
 });
 
