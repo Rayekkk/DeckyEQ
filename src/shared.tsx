@@ -16,7 +16,7 @@ export const phases: Record<string, string> = { active: "Live", standby: "Standb
   waiting: "Waiting for output", connecting: "Connecting", error: "Paused", unavailable: "Unavailable" };
 /** The same names in every preset list. */
 export const presetOptions = (presets: Preset[]) => presets.map(p => ({ data: p.id, label: p.name }));
-/** The backend's refusals that a different name fixes (deckyeq/model.py name(), Service._do_rename). */
+/** The backend's refusals that a different name fixes (name() in backend/src/model.rs, the rename in service.rs). */
 export const nameError = (error: string) => /\bnames?\b/i.test(error);
 
 export interface FileUI { importFile(home: string): Promise<string | null>; exportFolder(home: string): Promise<string | null> }

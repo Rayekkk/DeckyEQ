@@ -2,10 +2,10 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 import { Band, EQ, limits } from "./types";
 
-// Mirrors deckyeq/graph.py (checked by tests/parity.test.ts against backend-generated vectors).
+// Mirrors backend/src/graph.rs (checked by tests/parity.test.ts against backend-generated vectors).
 /** Headroom leaves this much EQ boost to the limiter, which always runs. */
 export const ALLOWANCE = limits.limiter_allowance;
-const MUTED = -96;  // The native stage's lowest level (deckyeq/graph.py).
+const MUTED = -96;  // The native stage's lowest level (backend/src/graph.rs).
 const RATE = limits.sample_rate;
 const NYQUIST = RATE / 2;
 const SHELF_Q = Math.SQRT1_2;

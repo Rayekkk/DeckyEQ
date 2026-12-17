@@ -1177,3 +1177,7 @@ fn confirmed(state: &Value, payload: &Value) -> Result<(), Error> {
 
 #[cfg(test)]
 mod tests;
+
+// The filter is a real process there, ended with signals.
+#[cfg(all(test, unix))]
+mod session_tests;

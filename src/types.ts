@@ -48,7 +48,7 @@ export interface View {
 }
 import limits from "../deckyeq/limits.json";
 
-/** Shared with the Python backend, which validates against the same file. */
+/** Shared with the backend, which validates against the same file. */
 export { limits };
 export const frequencies = limits.frequencies;
 export const flatEQ = (): EQ => ({

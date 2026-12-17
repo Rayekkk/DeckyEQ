@@ -385,6 +385,9 @@ pub struct Runtime {
     subscriber: RefCell<Option<Rc<Subscriber>>>,
     #[cfg(test)]
     pub fake: RefCell<Option<Fake>>,
+    /// A shell script run as the filter in the tests.
+    #[cfg(test)]
+    pub fake_filter: RefCell<Option<String>>,
 }
 
 impl Runtime {
@@ -427,6 +430,8 @@ impl Runtime {
             subscriber: RefCell::new(None),
             #[cfg(test)]
             fake: RefCell::new(None),
+            #[cfg(test)]
+            fake_filter: RefCell::new(None),
         })
     }
 
@@ -1136,13 +1141,19 @@ impl Runtime {
         );
         env.insert("PIPEWIRE_CONFIG_PREFIX".into(), "".into());
         env.remove(std::ffi::OsStr::new("PIPEWIRE_CONFIG_NAME"));
-        let pipewire = self
-            .tool("pipewire")
-            .ok_or_else(|| Error::os(Some(2), "pipewire is not on the PATH"))?;
+        let config = self.config.file_name().expect("deckyeq.conf");
+        let filter = self.tool("pipewire").map(|p| (p, config.to_owned()));
+        #[cfg(test)]
+        let filter = match self.fake_filter.borrow().clone() {
+            Some(script) => Some(("/bin/sh".into(), script.into())),
+            None => filter,
+        };
+        let (pipewire, config) =
+            filter.ok_or_else(|| Error::os(Some(2), "pipewire is not on the PATH"))?;
         let mut command = Command::new(pipewire);
         command
             .arg("-c")
-            .arg(self.config.file_name().expect("deckyeq.conf"))
+            .arg(config)
             .env_clear()
             .envs(env)
             .stdin(Stdio::null())

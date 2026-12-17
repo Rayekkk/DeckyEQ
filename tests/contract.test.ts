@@ -5,7 +5,7 @@ import { Controller } from "../src/controller";
 import { Band, cloneEQ, EQ, Output, Result, Settings, Snapshot } from "../src/types";
 import fixture from "./fixtures/snapshot.json";
 
-// The fixture is the real Python Service.snapshot() (kept in sync by tests/test_contract.py).
+// The fixture is the real Service::snapshot() (kept in sync by backend/src/service/tests.rs).
 const snapshot = fixture as unknown as Snapshot;
 
 it("does not mark an untouched backend draft as edited", async () => {
