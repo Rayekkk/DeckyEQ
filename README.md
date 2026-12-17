@@ -105,7 +105,7 @@ More answers are in the [full guide](docs/GUIDE.md#troubleshooting). Still stuck
   [what was tested](docs/GUIDE.md#what-was-tested)
 - [Updates](docs/GUIDE.md#updates): how releases are checked, and [updating from 1.0](docs/GUIDE.md#updating-from-10)
 - [How it works](docs/GUIDE.md#how-it-works): the smart filter, the limiter and headroom
-- [Usage and implementation guide](docs/USAGE.md): filter ranges, preset files, output recovery, code layout and releases
+- [Reference](docs/GUIDE.md#reference): filter ranges, preset files and output recovery; [code layout](docs/GUIDE.md#code-layout)
 - [Validation record](docs/VALIDATION.md): device checks and measurements for each version;
   [Legion Go S preset](docs/GO_S_PRESET.md): where the community preset comes from and how it was checked;
   [changelog](CHANGELOG.md)

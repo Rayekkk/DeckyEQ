@@ -3,11 +3,25 @@
 Initial development and UI preview ran on Windows. Native verification and
 deployment ran on Legion Go 2 on 2026-09-07.
 
-The public release version is **1.0.0**. The 1.0.0, 1.1.0 and 1.1.1 numbers
-in the historical device records below identify internal development builds,
-not published releases. The public build includes the later audio and dropdown
-fixes. Its GitHub preparation and updater checks run locally; that prepared
-archive has not been installed on the device.
+The latest published release is **1.2.0**. The records below the 1.1.0 section use the numbers of internal
+development builds (1.0.0, 1.1.0 and 1.1.1 before the first public release), not of published releases.
+
+## 2.0.0 (2026-12-17): DeckyKit-RS v0.4.0
+
+Device: Legion Go 2, SteamOS 3.9.8, Decky Loader 4.0.0, installed through Decky's installer over 1.2.0. The speakers
+were muted, so levels were recorded at the filter's output; no listening test yet.
+
+- `npm run check` passes on Windows (the backend's tests also in WSL).
+- Update from 1.2.0: settings file untouched, 1.2.0 stopped in 0.1 s, one filter, one `pactl subscribe`, default output
+  and volumes unchanged.
+- With a 1 kHz and a 70 Hz tone at -1 dBFS and Volume boost at 9 dB the output peaks at -1.02 dBFS. The filter uses about
+  2.8% of one core while audio plays; with nothing playing the plugin uses about 0.2%.
+- 22 panel actions while a tone played (edits, presets, save, rename, delete, output, EQ off and on): all answered `ok` in
+  21–345 ms, the peak stayed at -1.02 dBFS, and the only silence in the recording is where EQ was turned off.
+- A game's own sound, with the game reported by a call instead of a real game: it comes back with the game and the
+  everyday sound after it.
+- `systemctl --user restart pipewire`: the filter was back after 2 s.
+- Backend killed with SIGKILL: the filter and `pactl subscribe` ended too, Steam's output stayed as it was.
 
 ## 2.0.0 (2026-12-14): the backend in Rust
 
@@ -157,7 +171,7 @@ Developer → Install Plugin from ZIP).
 
 The sections below record earlier builds as they were tested then. UI they name, such
 as the View dropdown, the advanced band page, **Live EQ** or the auto-headroom note, has
-since been replaced by the panel described in [USAGE.md](USAGE.md).
+since been replaced by the panel described in the [guide](GUIDE.md).
 
 ## Smart filter checks on the Legion Go 2 (2026-10-22)
 
