@@ -4,7 +4,13 @@ import { cloneEQ, EQ, Result, sameEQ, Snapshot, Transport, View } from "./types"
 import { headroom } from "./headroom";
 
 const EDIT_DEBOUNCE_MS = 80;  // Coalesce slider drags into one backend write.
-const text = (error: unknown) => error instanceof Error ? error.message : String(error);
+/** Decky 4 rejects with an empty message: the text is then only in the last line of the Python traceback. */
+const text = (error: unknown) => {
+  if (!(error instanceof Error)) return String(error);
+  const { pythonTraceback } = error as { pythonTraceback?: unknown };
+  return error.message || (typeof pythonTraceback === "string"
+    ? pythonTraceback.trim().split("\n").pop()!.replace(/^[\w.]+: /, "") : "");
+};
 /** A path relative to the home folder when it is inside it (the toast has little room); otherwise as it is. */
 export const fromHome = (path: string, home: string) => {
   const base = home.replace(/\/+$/, "");

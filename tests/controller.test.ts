@@ -366,3 +366,15 @@ describe("export notice", () => {
     h.controller.dispose();
   });
 });
+
+it("says why the backend stopped when Decky 4 leaves the error's message empty", async () => {
+  // What Decky 4.0.0 rejects with: name, pythonTraceback and an empty message.
+  const failure = Object.assign(new Error(), { name: "Python Exception", pythonTraceback:
+    "Traceback (most recent call last):\n  File \"decky_loader/plugin/messages.py\", line 44, in wait_for_result\nException: The plugin's backend stopped. Restart Decky; if it stops again, the Decky log says why.\n" });
+  const { controller, transport } = harness();
+  vi.mocked(transport.status).mockRejectedValue(failure);
+  await controller.refresh();
+  expect(controller.getSnapshot().error).toBe(
+    "Could not reach DeckyEQ. The plugin's backend stopped. Restart Decky; if it stops again, the Decky log says why.");
+  controller.dispose();
+});

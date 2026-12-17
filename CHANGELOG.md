@@ -16,20 +16,28 @@ All notable changes to DeckyEQ, newest first.
 
 ### 🐛 Fixed
 
-- **Plugin:** after Decky crashed or was killed, EQ starts again with Decky instead of waiting for the old backend until
+**Plugin**
+- After Decky crashed or was killed, EQ starts again with Decky instead of waiting for the old backend until
   the console restarts.
-- **Plugin:** when the backend stopped, the panel says so at once and tells you to restart Decky.
-- **Curve editor:** if a Steam update breaks the full-screen editor or a name window, it closes with a message instead of
+- When the backend stopped, the panel says so at once and tells you to restart Decky.
+
+**Curve editor**
+- If a Steam update breaks the full-screen editor or a name window, it closes with a message instead of
   covering Steam's whole screen with an error.
-- **Presets:** an exported preset's file name keeps the letters of its name in any language and its emoji
+
+**Presets**
+- An exported preset's file name keeps the letters of its name in any language and its emoji
   ("Głośniki" was saved as `G-o-niki.json`, a Japanese or Cyrillic name as `preset.json`). Only characters that
   file systems refuse, such as `/ \ : * ? " < > |`, become `-`. Private-use characters and joiners left without
   the characters they join are dropped, and a long name is cut without splitting an emoji or a letter from its accent.
-- **Presets:** importing a file with thousands of nested levels says "nested too deeply" instead of an internal error
+- Importing a file with thousands of nested levels says "nested too deeply" instead of an internal error
   about the stack.
-- **Audio:** on a slow microSD card, saving settings no longer delays the reaction to plugging in headphones, nor the
+
+**Audio**
+- On a slow microSD card, saving settings no longer delays the reaction to plugging in headphones, nor the
   panel.
-- **Audio:** a malformed answer from the audio tools while DeckyEQ 1.0's volumes are restored is reported as invalid
+- Decky's log no longer gets the names of headphones, nor the address of Bluetooth ones.
+- A malformed answer from the audio tools while DeckyEQ 1.0's volumes are restored is reported as invalid
   data, not as an unexpected error.
 
 ## [1.2.0] - 2026-12-08

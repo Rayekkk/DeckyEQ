@@ -215,14 +215,15 @@ impl Service {
         }
     }
 
-    /// `_report()`: log the audio state when it changes (never per heartbeat), without paths or the user's names.
+    /// `_report()`: log the audio state when it changes (never per heartbeat), without the message: it names the
+    /// output, and headphones are often named after their owner.
     fn report(&self) {
         let seen = (self.phase.borrow().clone(), self.error.borrow().clone());
         if self.reported.borrow().as_ref() != Some(&seen) {
             *self.reported.borrow_mut() = Some(seen.clone());
             match &seen.1 {
-                Some(error) => warn!("Audio {}: {} ({error})", seen.0, self.message.borrow()),
-                None => info!("Audio {}: {}", seen.0, self.message.borrow()),
+                Some(error) => warn!("Audio {}: {error}", seen.0),
+                None => info!("Audio {}", seen.0),
             }
         }
     }
@@ -255,7 +256,7 @@ impl Service {
                 .find(|o| o["name"] == target);
             let name = match output {
                 Some(o) => py::str_of(&o["description"]),
-                None => py::str_of(&target),
+                None => "the selected output".to_owned(), // the raw name of a Bluetooth one is its address
             };
             self.set_phase("connecting", &format!("Connecting to {name}…"));
         }
@@ -447,13 +448,12 @@ impl Service {
             && now() - runtime.started_at() < CRASH_SECONDS
         {
             // The filter ended on its own soon after it started: pause like any failure, the backoff retries.
-            let log = runtime.log_text();
+            let log = private(&runtime.log_text());
             warn!(
                 "The DeckyEQ filter exited with {code}: {}",
                 py::tail(&log, 1024)
             );
-            let reason = private(&log);
-            let reason = py::tail(py::strip(&reason), 240).to_owned();
+            let reason = py::tail(py::strip(&log), 240).to_owned();
             let reason = if reason.is_empty() {
                 format!("exit code {code}")
             } else {

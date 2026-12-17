@@ -280,3 +280,22 @@ fn an_unload_during_a_slow_write_still_saves_the_change() {
         let _ = change.await;
     });
 }
+
+#[test]
+fn the_log_and_the_panel_never_get_a_bluetooth_address() {
+    const ADDRESS: &str = "AA_BB_CC_DD_EE_FF";
+    let dir = Scratch::new();
+    let service = service(dir.path());
+    {
+        let mut data = service.data.borrow_mut();
+        data["enabled"] = json!(true);
+        data["target"] = json!(format!("bluez_output.{ADDRESS}.1"));
+    }
+    service.connecting(); // at boot, before the audio session lists its outputs
+    assert_eq!(*service.phase.borrow(), "connecting");
+    assert!(
+        !service.message.borrow().contains(ADDRESS),
+        "{}",
+        service.message.borrow()
+    );
+}
