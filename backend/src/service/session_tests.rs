@@ -24,6 +24,34 @@ struct Audio {
     silent: bool,
     /// pactl accepts a volume that the output does not take.
     stuck: bool,
+    /// Our sink, listed while the filter runs.
+    own: Value,
+    /// No tool answers.
+    dead: bool,
+    /// PipeWire restarted: the filter's node is gone until the next start.
+    gone: bool,
+    /// WirePlumber never links the filter.
+    unlinked: bool,
+    refuses: Refuses,
+    /// How often the outputs were listed.
+    scans: usize,
+}
+
+/// What becomes of a written control.
+#[derive(Clone, Copy, PartialEq)]
+enum Refuses {
+    Nothing,
+    /// It stays as it was.
+    Writes,
+    /// It stays as it was, and the level is wrong from then on, so the old sound cannot be restored either.
+    Everything,
+}
+
+impl Audio {
+    fn sink(&mut self, name: &str) -> &mut Value {
+        let sinks = self.sinks.iter_mut().chain([&mut self.own]);
+        sinks.into_iter().find(|s| s["name"] == name).unwrap()
+    }
 }
 
 struct Session {
@@ -55,14 +83,20 @@ fn answer(
                 .collect(),
         );
     }
+    if audio.dead {
+        return Err(Error::new("ToolError", "no answer"));
+    }
+    if tool == "pw-dump" && args.is_empty() {
+        audio.gone = false; // Only a start reads the whole graph.
+    }
     Ok(match (tool, args.as_slice()) {
-        ("pw-dump", _) if !live => if args.is_empty() { "[]" } else { "" }.to_owned(),
+        ("pw-dump", _) if !live || audio.gone => if args.is_empty() { "[]" } else { "" }.to_owned(),
         ("pw-dump", _) => {
             if args.is_empty() {
-                audio.controls = neutral(); // Only a start reads the whole graph, and the filter starts neutral.
+                audio.controls = neutral(); // As the filter starts.
             }
             let params: Value = serde_json::from_str(&control_payload(&audio.controls)).unwrap();
-            json!([
+            let mut objects = json!([
                 {"id": 70, "type": "PipeWire:Interface:Node",
                  "info": {"state": "running", "params": {"Props": [params]},
                           "props": {"node.name": SINK_NAME, "deckyeq.owner": runtime.owner, "object.serial": 200}}},
@@ -70,8 +104,21 @@ fn answer(
                  "info": {"props": {"node.name": PLAYBACK_NAME, "deckyeq.owner": runtime.owner}}},
                 {"id": 72, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": runtime.target()}}},
                 {"id": 73, "type": "PipeWire:Interface:Link", "info": {"output-node-id": 71, "input-node-id": 72}},
-            ])
-            .to_string()
+            ]);
+            if audio.unlinked {
+                objects.as_array_mut().unwrap().pop();
+            }
+            objects.to_string()
+        }
+        ("pw-cli", _) if audio.refuses == Refuses::Writes => String::new(),
+        ("pw-cli", _) if audio.refuses == Refuses::Everything => {
+            audio
+                .controls
+                .iter_mut()
+                .find(|(k, _)| k == LEVEL)
+                .unwrap()
+                .1 = -1.5;
+            String::new()
         }
         ("pw-cli", ["set-param", "70", "Props", payload]) => {
             for (key, value) in written(payload) {
@@ -81,9 +128,10 @@ fn answer(
             String::new()
         }
         ("pactl", ["--format=json", "list", "sinks"]) => {
+            audio.scans += 1;
             let mut sinks = audio.sinks.clone();
             if live {
-                let mut own = sink(SINK_NAME, 3, "", UNITY_VOLUME);
+                let mut own = audio.own.clone();
                 own["properties"] = json!({"deckyeq.owner": runtime.owner});
                 sinks.push(own);
             }
@@ -99,7 +147,7 @@ fn answer(
         }
         ("pactl", ["set-sink-volume", name, values @ ..]) => {
             if !audio.stuck {
-                let sink = audio.sinks.iter_mut().find(|s| s["name"] == *name).unwrap();
+                let sink = audio.sink(name);
                 for (channel, value) in ["front-left", "front-right"].iter().zip(values) {
                     sink["volume"][channel]["value"] = json!(value.parse::<i64>().unwrap());
                 }
@@ -107,7 +155,7 @@ fn answer(
             String::new()
         }
         ("pactl", ["set-sink-mute", name, mute]) => {
-            let sink = audio.sinks.iter_mut().find(|s| s["name"] == *name).unwrap();
+            let sink = audio.sink(name);
             sink["mute"] = json!(*mute == "1");
             String::new()
         }
@@ -149,6 +197,12 @@ fn session<F: std::future::Future<Output = ()>>(
         writes: vec![],
         silent: false,
         stuck: false,
+        own: sink(SINK_NAME, 3, "", UNITY_VOLUME),
+        dead: false,
+        gone: false,
+        unlinked: false,
+        refuses: Refuses::Nothing,
+        scans: 0,
     }));
     let runtime = Rc::new(runtime);
     let (weak, shared) = (Rc::downgrade(&runtime), audio.clone());
@@ -182,12 +236,39 @@ fn session<F: std::future::Future<Output = ()>>(
 }
 
 impl Session {
-    async fn act(&self, action: &str, payload: Value) {
+    async fn ask(&self, action: &str, payload: Value) -> Value {
         let revision = json!(self.service.revision.get());
         let action = json!(action);
         let answer = self.service.action(&action, &payload, &revision).await;
-        let answer = answer.unwrap();
+        answer.unwrap()
+    }
+
+    async fn act(&self, action: &str, payload: Value) -> Value {
+        let answer = self.ask(action, payload).await;
         assert_eq!(answer["ok"], json!(true), "{action}: {answer}");
+        answer
+    }
+
+    async fn refused(&self, action: &str, payload: Value) -> String {
+        let answer = self.ask(action, payload).await;
+        assert_eq!(answer["ok"], json!(false), "{action}: {answer}");
+        answer["error"].as_str().unwrap().to_owned()
+    }
+
+    fn saved(&self) -> Value {
+        let mut store = Store::new(&self.dir.path().join("settings")).unwrap();
+        store.load().unwrap()
+    }
+
+    /// Waits until `done`, at most ten seconds.
+    async fn until(&self, what: &str, done: impl Fn() -> bool) {
+        for _ in 0..200 {
+            if done() {
+                return;
+            }
+            sleep(0.05).await;
+        }
+        panic!("{what}: never; phase {}", self.phase());
     }
 
     /// EQ on, on the speakers, with a bass boost.
@@ -375,10 +456,7 @@ fn a_game_gets_its_own_sound_and_gives_the_everyday_one_back() {
             play(hades).await;
             assert!(s.plays(&bass(-2.0)));
             // Both are on the disk, so a restart in the game loses neither.
-            let saved = Store::new(&s.dir.path().join("settings"))
-                .unwrap()
-                .load()
-                .unwrap();
+            let saved = s.saved();
             assert_eq!(saved["scope"], json!("1145360"));
             assert_eq!(saved["working"], bass(-2.0));
             assert_eq!(saved["outside"]["working"], bass(4.0));
@@ -535,6 +613,383 @@ fn the_backup_of_1_1_is_used_once_when_the_settings_are_broken() {
             assert!(warning.contains("Recovered"), "{warning}");
             let old = s.dir.path().join("settings/settings.last-good.json");
             assert!(!old.exists());
+        },
+    );
+}
+
+#[test]
+fn a_change_the_audio_does_not_confirm_is_undone() {
+    session(
+        |_| {},
+        |s| async move {
+            s.enable().await;
+            let (before, revision) = (s.service.data(), s.service.revision.get());
+            s.audio.borrow_mut().refuses = Refuses::Writes;
+            let error = s.refused("edit", json!({"eq": bass(-2.0)})).await;
+            assert!(error.contains("did not confirm"), "{error}");
+            assert_eq!(
+                (s.service.data(), s.service.revision.get()),
+                (before, revision)
+            );
+            assert!(s.plays(&bass(4.0)));
+            assert_eq!(s.phase(), "active");
+        },
+    );
+}
+
+#[test]
+fn a_filter_whose_old_sound_cannot_be_restored_is_ended() {
+    session(
+        |_| {},
+        |s| async move {
+            s.enable().await;
+            s.audio.borrow_mut().refuses = Refuses::Everything;
+            s.refused("edit", json!({"eq": bass(-2.0)})).await;
+            // Playback goes on straight to the output, never through a filter in an unknown state.
+            assert!(!s.service.runtime.has_process());
+            assert_eq!(s.phase(), "error");
+            let error = s.service.error.borrow().clone().unwrap();
+            assert!(error.contains("Rollback:"), "{error}");
+            assert_eq!(s.service.data()["working"], bass(4.0));
+            s.audio.borrow_mut().refuses = Refuses::Nothing;
+            s.act("refresh", json!({})).await; // Reconnect EQ
+            assert!(s.plays(&bass(4.0)));
+        },
+    );
+}
+
+#[test]
+fn a_silent_tool_costs_neither_the_sound_nor_the_monitor() {
+    session(
+        |_| {},
+        |s| async move {
+            s.enable().await;
+            s.audio.borrow_mut().dead = true;
+            s.refused("edit", json!({"eq": bass(-2.0)})).await;
+            assert!(s.service.owed.get(), "the monitor looks again");
+            assert!(s.service.runtime.running());
+            s.refused("refresh", json!({})).await;
+            assert!(s.service.runtime.running());
+            s.audio.borrow_mut().dead = false;
+            s.event().await;
+            assert!(s.plays(&bass(4.0)));
+
+            // An outage that lasts pauses EQ, but only after the hiccups allowed.
+            s.audio.borrow_mut().dead = true;
+            s.service.tool_errors.set(TOOL_RETRIES - 1);
+            let this = s.service.clone();
+            let monitor = tokio::task::spawn_local(async move { this.watch().await });
+            s.until("the last allowed hiccup", || {
+                s.service.tool_errors.get() == TOOL_RETRIES
+            })
+            .await;
+            assert!(s.service.runtime.running());
+            s.until("paused", || s.phase() == "error").await;
+            assert!(!s.service.runtime.has_process());
+            monitor.abort();
+            s.audio.borrow_mut().dead = false;
+        },
+    );
+}
+
+#[test]
+fn audio_that_answers_late_at_boot_is_waited_for() {
+    session(
+        |dir| std::fs::write(dir.join("settings/settings.json"), SETTINGS_1_0).unwrap(),
+        |s| async move {
+            s.audio.borrow_mut().dead = true;
+            s.service.start().await;
+            assert_eq!(s.phase(), "connecting");
+            assert_eq!(*s.service.error.borrow(), None);
+            // However long it takes.
+            s.service.tool_errors.set(TOOL_RETRIES);
+            s.until("another try", || s.service.tool_errors.get() > TOOL_RETRIES)
+                .await;
+            assert_eq!(s.phase(), "connecting");
+            s.audio.borrow_mut().dead = false;
+            s.until("EQ on", || s.phase() == "active").await;
+            let working = s.service.data()["working"].clone();
+            assert!(s.plays(&working));
+            s.service.close().await;
+        },
+    );
+}
+
+#[test]
+fn a_pipewire_restart_rebuilds_the_filter_without_an_error() {
+    session(
+        |_| {},
+        |s| async move {
+            s.enable().await;
+            // While it restarts, no tool answers.
+            s.audio.borrow_mut().dead = true;
+            s.refused("edit", json!({"eq": bass(-2.0)})).await;
+            s.audio.borrow_mut().dead = false;
+            s.audio.borrow_mut().gone = true;
+            s.event().await;
+            assert!(!s.audio.borrow().gone, "started again");
+            assert_eq!(s.phase(), "active");
+            assert!(s.plays(&bass(4.0)));
+
+            s.audio.borrow_mut().gone = true;
+            s.act("edit", json!({"eq": bass(1.0)})).await;
+            assert!(s.plays(&bass(1.0)));
+
+            // Its output went with it: waited for, no error.
+            s.audio.borrow_mut().gone = true;
+            let speaker = s.audio.borrow_mut().sinks.remove(0);
+            let data = s.service.data();
+            s.service.rebuild(&data).await.unwrap();
+            assert_eq!(s.phase(), "waiting");
+            assert_eq!(*s.service.error.borrow(), None);
+            s.audio.borrow_mut().sinks.insert(0, speaker);
+            s.event().await;
+            assert!(s.plays(&bass(1.0)));
+        },
+    );
+}
+
+#[test]
+fn a_filter_that_does_not_start_leaves_eq_off_and_says_why() {
+    session(
+        |dir| std::fs::write(dir.join("crash"), "").unwrap(),
+        |s| async move {
+            s.audio.borrow_mut().unlinked = true; // It ends before it plays.
+            let error = s.refused("enable", json!({"enabled": true})).await;
+            assert_eq!(
+                error,
+                "PipeWire could not start the equalizer: cannot load ~/stage.so\n"
+            );
+            assert_eq!(s.service.data()["enabled"], json!(false));
+            assert!(!s.service.runtime.has_process());
+            assert_eq!(s.phase(), "off");
+        },
+    );
+}
+
+#[test]
+fn a_filter_wireplumber_never_links_is_ended() {
+    session(
+        |_| {},
+        |s| async move {
+            s.audio.borrow_mut().unlinked = true;
+            let error = s.refused("enable", json!({"enabled": true})).await;
+            assert!(error.contains("needs WirePlumber 0.5"), "{error}");
+            assert!(!s.service.runtime.has_process());
+        },
+    );
+}
+
+#[test]
+fn another_deckyeq_filter_is_left_alone() {
+    session(
+        |_| {},
+        |s| async move {
+            let mut other = sink(SINK_NAME, 9, "", UNITY_VOLUME);
+            other["properties"] = json!({"deckyeq.owner": "someone else"});
+            s.audio.borrow_mut().sinks.push(other);
+            let error = s.refused("enable", json!({"enabled": true})).await;
+            assert!(error.starts_with("Another DeckyEQ"), "{error}");
+            assert!(!s.service.runtime.has_process());
+            assert_eq!(s.audio.borrow().writes, Vec::<Vec<String>>::new());
+        },
+    );
+}
+
+#[test]
+fn a_filter_that_ignores_the_stop_is_killed() {
+    session(
+        |_| {},
+        |s| async move {
+            let pid = s.dir.path().join("pid");
+            *s.service.runtime.fake_filter.borrow_mut() = Some(format!(
+                "trap '' TERM; echo $$ > '{}'; while :; do sleep 0.05; done",
+                pid.display()
+            ));
+            s.enable().await;
+            let pid = std::fs::read_to_string(pid).unwrap();
+            let process = std::path::PathBuf::from(format!("/proc/{}", pid.trim()));
+            assert!(process.exists());
+            s.act("enable", json!({"enabled": false})).await;
+            assert!(!process.exists());
+        },
+    );
+}
+
+#[test]
+fn choosing_deckyeq_in_steam_keeps_the_volume_heard() {
+    session(
+        |_| {},
+        |s| async move {
+            s.enable().await;
+            let choose = |own: i64, muted: bool| {
+                let mut audio = s.audio.borrow_mut();
+                audio.default = SINK_NAME.into();
+                audio.own = sink(SINK_NAME, 3, "", own);
+                audio.own["mute"] = json!(muted);
+                audio.writes.clear();
+            };
+            let set = || -> Vec<String> {
+                let audio = s.audio.borrow();
+                let volumes = audio.writes.iter().filter(|w| w[1] == "set-sink-volume");
+                volumes.map(|w| w[2].clone()).collect()
+            };
+            choose(UNITY_VOLUME / 2, false);
+            s.event().await;
+            assert_eq!(s.level(0), 45864 / 2);
+            assert_eq!(
+                s.audio.borrow().own["volume"]["front-left"]["value"],
+                json!(UNITY_VOLUME)
+            );
+            assert_eq!(s.audio.borrow().default, SPEAKER);
+            assert_eq!(set(), [SPEAKER, SINK_NAME]); // Never louder in between.
+
+            choose(UNITY_VOLUME * 2, false);
+            s.event().await;
+            assert_eq!(s.level(0), 45864);
+            assert_eq!(set(), [SINK_NAME, SPEAKER]);
+
+            choose(UNITY_VOLUME, true);
+            s.event().await;
+            assert_eq!(s.audio.borrow().sinks[0]["mute"], json!(true));
+            assert_eq!(s.audio.borrow().own["mute"], json!(false));
+
+            // Settled: nothing is written again.
+            s.audio.borrow_mut().writes.clear();
+            s.event().await;
+            assert_eq!(s.audio.borrow().writes, Vec::<Vec<String>>::new());
+        },
+    );
+}
+
+#[test]
+fn another_output_is_neither_taken_over_nor_changed() {
+    session(
+        |_| {},
+        |s| async move {
+            s.enable().await;
+            s.audio.borrow_mut().writes.clear();
+            s.audio.borrow_mut().default = HEADSET.into();
+            s.event().await;
+            assert_eq!(s.phase(), "standby");
+            let speaker = s.audio.borrow_mut().sinks.remove(0);
+            s.event().await;
+            assert_eq!(s.phase(), "waiting");
+            assert!(!s.service.runtime.has_process());
+            s.audio.borrow_mut().sinks.insert(0, speaker);
+            s.event().await;
+            assert_eq!(s.phase(), "standby");
+            assert!(s.plays(&bass(4.0)));
+            assert_eq!(s.audio.borrow().default, HEADSET);
+            assert!(s.audio.borrow().writes.iter().all(|w| w[0] == "pw-cli"));
+        },
+    );
+}
+
+#[test]
+fn turning_eq_on_picks_the_speakers_not_the_headset_playing_now() {
+    session(
+        |_| {},
+        |s| async move {
+            s.audio.borrow_mut().default = HEADSET.into();
+            s.act("enable", json!({"enabled": true})).await;
+            assert_eq!(s.service.data()["target"], json!(SPEAKER));
+            s.act("enable", json!({"enabled": false})).await;
+            // Any output allowed: the one in use.
+            s.act("output", json!({"target": "", "speakers_only": false}))
+                .await;
+            s.act("enable", json!({"enabled": true})).await;
+            assert_eq!(s.service.data()["target"], json!(HEADSET));
+            s.act("enable", json!({"enabled": false})).await;
+            s.act("output", json!({"target": "", "speakers_only": true}))
+                .await;
+            s.audio.borrow_mut().sinks.remove(0);
+            assert_eq!(
+                s.refused("enable", json!({"enabled": true})).await,
+                "Choose a connected audio output in Output first."
+            );
+            assert_eq!(s.service.data()["enabled"], json!(false));
+        },
+    );
+}
+
+#[test]
+fn a_restart_in_a_game_starts_with_the_everyday_sound() {
+    session(
+        |_| {},
+        |s| async move {
+            s.enable().await;
+            s.service
+                .set_game(&json!("730"), &json!("Game"))
+                .await
+                .unwrap();
+            s.act("own_sound", json!({"enabled": true, "appid": "730"}))
+                .await;
+            s.act("edit", json!({"eq": bass(-2.0)})).await;
+            s.service.start().await;
+            assert!(s.plays(&bass(4.0)));
+            let saved = s.saved();
+            assert_eq!(
+                (&saved["scope"], &saved["working"]),
+                (&json!(""), &bass(4.0))
+            );
+            assert_eq!(saved["games"]["730"]["working"], bass(-2.0));
+            s.service.close().await;
+        },
+    );
+}
+
+#[test]
+fn a_game_switch_the_audio_refuses_loses_neither_sound() {
+    session(
+        |_| {},
+        |s| async move {
+            s.enable().await;
+            let game = json!("730");
+            s.service.set_game(&game, &json!("Game")).await.unwrap();
+            s.act("own_sound", json!({"enabled": true, "appid": "730"}))
+                .await;
+            s.act("edit", json!({"eq": bass(-2.0)})).await;
+            s.audio.borrow_mut().refuses = Refuses::Writes;
+            let answer = s.service.set_game(&Value::Null, &json!("")).await.unwrap();
+            assert_eq!(answer["ok"], json!(false));
+            // Its sound still plays, so the panel still shows the game, and why.
+            let state = s.service.snapshot();
+            assert_eq!(state["game"]["appid"], game);
+            assert_eq!(state["state"]["scope"], game);
+            assert_eq!(state["audio"]["game_error"], answer["error"]);
+            assert!(s.plays(&bass(-2.0)));
+            s.audio.borrow_mut().refuses = Refuses::Nothing;
+            let answer = s.service.set_game(&Value::Null, &json!("")).await.unwrap();
+            assert_eq!(answer["ok"], json!(true));
+            assert!(s.plays(&bass(4.0)));
+            assert_eq!(s.service.data()["games"]["730"]["working"], bass(-2.0));
+            assert_eq!(s.service.snapshot()["audio"]["game_error"], Value::Null);
+        },
+    );
+}
+
+#[test]
+fn slider_edits_need_no_rescan_and_reach_the_disk_soon_after_or_at_the_unload() {
+    session(
+        |_| {},
+        |s| async move {
+            s.enable().await;
+            let scans = s.audio.borrow().scans;
+            s.act("edit", json!({"eq": bass(1.0), "boost": 6})).await;
+            assert_eq!(s.audio.borrow().scans, scans);
+            assert!(s.plays(&bass(1.0))); // with the boost
+            assert_eq!(s.service.data()["boost"], json!(6.0));
+            assert_eq!(s.saved()["working"], bass(4.0));
+            s.until("saved", || !s.service.draft_dirty.get()).await;
+            assert_eq!(s.saved()["working"], bass(1.0));
+            assert_eq!(s.saved()["boost"], json!(6.0));
+
+            s.act("edit", json!({"eq": bass(2.0)})).await;
+            s.service.close().await;
+            assert_eq!(s.saved()["working"], bass(2.0));
+            assert!(!s.service.runtime.has_process());
+            assert_eq!(s.refused("reset", json!({})).await, "DeckyEQ is unloading.");
         },
     );
 }

@@ -230,3 +230,216 @@ fn broken_answers_from_the_audio_tools_are_named_as_such() {
     let e = set("[7]").unwrap_err();
     assert_eq!(e.name(), "EQError", "{e}");
 }
+
+/// With real processes: the tools are shell scripts.
+#[cfg(unix)]
+mod processes {
+    use super::*;
+
+    /// Written by a child: a file this process has had open for writing may be busy when it is run.
+    fn script(path: &Path, body: &str) {
+        let status = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "printf '#!/bin/sh\\n%s\\n' \"$1\" > \"$0\" && chmod 700 \"$0\"",
+            ])
+            .arg(path)
+            .arg(body)
+            .status();
+        assert!(status.unwrap().success());
+    }
+
+    fn with_tool(dir: &Path, name: &'static str, body: &str) -> Runtime {
+        let mut runtime = runtime(dir);
+        let path = dir.join(name);
+        script(&path, body);
+        runtime.tools = vec![(name, Some(path))];
+        runtime
+    }
+
+    fn local<F: std::future::Future>(future: F) -> F::Output {
+        tokio::task::LocalSet::new().block_on(
+            &tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+            future,
+        )
+    }
+
+    #[test]
+    fn failures_of_the_tools_are_told_from_their_answers() {
+        let dir = Scratch::new();
+        // Says what its argument says: on stderr, with an exit code.
+        let runtime = with_tool(
+            dir.path(),
+            "pw-cli",
+            "echo out; echo \"$2\" >&2; exit \"$1\"",
+        );
+        let run =
+            |code: &str, text: &str| block_on(runtime.run("pw-cli", &[code.into(), text.into()]));
+        assert_eq!(run("0", "").unwrap(), "out\n");
+        let e = run("1", "no such thing").unwrap_err();
+        assert_eq!(
+            (e.name(), e.message()),
+            ("ToolError", "pw-cli: no such thing")
+        );
+        assert_eq!(
+            run("1", "").unwrap_err().message(),
+            "pw-cli: audio command failed"
+        );
+        // pw-cli ends with 0 whatever happened.
+        assert!(run("0", "Error: \"unknown global 70\"").is_err());
+        // Another object went away meanwhile: not about our write.
+        let miss = "remote 0: error id:0 seq:5 res:-2 (No such file or directory): no global 91";
+        assert!(run("0", miss).is_ok());
+    }
+
+    #[test]
+    fn a_tool_that_hangs_is_ended_and_one_that_floods_is_refused() {
+        let dir = Scratch::new();
+        let pid = dir.path().join("pid");
+        let hang = format!("echo $$ > '{}'; exec sleep 60", pid.display());
+        let runtime = with_tool(dir.path(), "pw-dump", &hang);
+        block_on(async {
+            let e = runtime.run("pw-dump", &[]).await.unwrap_err();
+            assert_eq!((e.name(), e.message()), ("ToolError", UNREACHABLE));
+            let pid = std::fs::read_to_string(&pid).unwrap();
+            let process = PathBuf::from(format!("/proc/{}", pid.trim()));
+            for _ in 0..100 {
+                // Gone, or a zombie until tokio reaps it.
+                let stat = std::fs::read_to_string(process.join("stat"));
+                if stat.map_or(true, |s| s.contains(") Z ")) {
+                    return;
+                }
+                sleep(0.02).await;
+            }
+            panic!("the tool still runs");
+        });
+        let runtime = with_tool(dir.path(), "pw-dump", "head -c 9000000 /dev/zero");
+        let e = block_on(runtime.run("pw-dump", &[])).unwrap_err();
+        assert_eq!(
+            e.message(),
+            "Audio service response exceeded its size limit."
+        );
+    }
+
+    /// `pactl subscribe` that prints what `say` gives it, and ends on "end".
+    fn events(dir: &Path) -> (Runtime, impl Fn(&str) + use<>) {
+        let next = dir.join("next");
+        let body = format!(
+            "while :; do mv '{0}' '{0}.read' 2>/dev/null && {{ grep -qx end '{0}.read' && exit; cat '{0}.read'; }}; sleep 0.01; done",
+            next.display()
+        );
+        let runtime = with_tool(dir, "pactl", &body);
+        {
+            let mut st = runtime.st.borrow_mut();
+            (st.target_index, st.sink_index) = (Some(1), Some(3));
+        }
+        let part = dir.join("part");
+        let say = move |text: &str| {
+            std::fs::write(&part, format!("{text}\n")).unwrap();
+            std::fs::rename(&part, &next).unwrap();
+        };
+        (runtime, say)
+    }
+
+    #[test]
+    fn the_monitor_wakes_for_outputs_only() {
+        let dir = Scratch::new();
+        let (runtime, say) = events(dir.path());
+        local(async {
+            // Streams, and our own sink, which changes with every edit.
+            say(
+                "Event 'change' on sink-input #5\nEvent 'new' on client #8\nEvent 'change' on sink #3",
+            );
+            assert!(!runtime.wait_for_change(0.5).await);
+            for event in [
+                "Event 'change' on sink #1",
+                "Event 'remove' on sink #3",
+                "Event 'new' on sink #7",
+                "Event 'change' on server #0",
+                "Event 'change' on card #2",
+            ] {
+                say(event);
+                let started = now();
+                assert!(runtime.wait_for_change(20.0).await, "{event}");
+                assert!(now() - started < 10.0, "{event}");
+            }
+            assert!(
+                !runtime.wait_for_change(0.3).await,
+                "each event wakes it once"
+            );
+            let subscriber = runtime.subscriber.borrow().clone().unwrap();
+            runtime.close_events().await;
+            assert!(exited(&subscriber.child).is_some());
+        });
+    }
+
+    #[test]
+    fn a_subscription_that_ends_is_polled_around_and_started_again() {
+        let dir = Scratch::new();
+        let (runtime, say) = events(dir.path());
+        local(async {
+            assert!(!runtime.wait_for_change(0.1).await);
+            say("end");
+            assert!(
+                runtime.wait_for_change(20.0).await,
+                "look again, an event may be lost"
+            );
+            assert!(!runtime.wait_for_change(0.3).await);
+            assert!(runtime.subscriber.borrow().is_some());
+            runtime.close_events().await;
+        });
+    }
+
+    #[test]
+    fn an_unload_ends_the_filter_and_gives_steam_its_output_back() {
+        let dir = Scratch::new();
+        let log = dir.path().join("log");
+        let body = format!(
+            "case $1 in subscribe) exec sleep 60;; get-default-sink) echo DeckyEQ;; *) echo \"$@\" >> '{}';; esac",
+            log.display()
+        );
+        let runtime = with_tool(dir.path(), "pactl", &body);
+        local(async {
+            assert!(!runtime.wait_for_change(0.1).await);
+            let subscriber = runtime.subscriber.borrow().clone().unwrap();
+            let child = Command::new("sleep").arg("60").spawn().unwrap();
+            let filter = Rc::new(Filter {
+                pid: child.id().unwrap() as i32,
+                child: RefCell::new(child),
+                reader: tokio::task::spawn_local(async {}),
+            });
+            *runtime.process.borrow_mut() = Some(filter.clone());
+            runtime.st.borrow_mut().target = Some("alsa_output.speakers".into());
+            runtime.abandon().await;
+            assert!(wait_exit(&filter.child, 5.0).await);
+            assert!(wait_exit(&subscriber.child, 5.0).await);
+            runtime.abandon().await; // Decky unloads again for an uninstall.
+            assert_eq!(
+                std::fs::read_to_string(&log).unwrap(),
+                "set-default-sink alsa_output.speakers\n"
+            );
+        });
+    }
+}
+
+#[test]
+fn a_suspended_filter_takes_the_settings_and_is_checked_once_audio_flows() {
+    let dir = Scratch::new();
+    let runtime = runtime(dir.path());
+    let start = neutral();
+    let (node, writes) = fake_node(&runtime, &start);
+    let mut eq = flat_eq();
+    eq["bass"] = json!(4.0);
+    let expected = controls(&eq, 0.0).unwrap();
+    node.borrow_mut()["info"]["state"] = json!("suspended");
+    block_on(runtime.write(&expected, false)).unwrap();
+    assert_eq!(writes.borrow().len(), 1); // Silent, so no steps.
+    assert_eq!(runtime.st.borrow().verified_at, f64::NEG_INFINITY);
+    node.borrow_mut()["info"]["state"] = json!("running");
+    block_on(runtime.write(&expected, false)).unwrap();
+    assert_eq!(writes.borrow().len(), 1);
+    assert!(runtime.st.borrow().verified_at.is_finite());
+}

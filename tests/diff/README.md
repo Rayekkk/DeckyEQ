@@ -47,7 +47,8 @@ SHA-256 and reports them; `masked.py` compares every file again with the ids lef
 Not in a case (timing decides how often a backend polls, or the outcome needs the real PipeWire): a WirePlumber that
 never links the filter (polled for 6 s), an old DeckyEQ sink still present at start (polled for 6 s), the filter's
 node vanishing under a running filter (PipeWire restarted), the 15 s heartbeat, audio events, the updater (shared
-`dk::update`, compared in DeckyLS's cases). These are tested on the device.
+`dk::update`, compared in DeckyLS's cases). `backend/src/service/session_tests.rs` and `backend/src/runtime/tests.rs`
+cover these with fake tools.
 
 Intended difference from 1.2.0, in `main`: an exported preset's file name keeps non-ASCII letters and emoji (1.2.0
 replaced every character outside A-Z, a-z, 0-9, _ and - with `-`). Both exports of "Warm 🎧" write `Warm-🎧.json`

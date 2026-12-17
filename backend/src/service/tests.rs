@@ -299,3 +299,220 @@ fn the_log_and_the_panel_never_get_a_bluetooth_address() {
         service.message.borrow()
     );
 }
+
+async fn ask(service: &Rc<Service>, action: &str, payload: Value) -> Value {
+    let revision = json!(service.revision.get());
+    let action = json!(action);
+    service.action(&action, &payload, &revision).await.unwrap()
+}
+
+async fn act(service: &Rc<Service>, action: &str, payload: Value) -> Value {
+    let answer = ask(service, action, payload).await;
+    assert_eq!(answer["ok"], json!(true), "{action}: {answer}");
+    answer
+}
+
+async fn refused(service: &Rc<Service>, action: &str, payload: Value, text: &str) {
+    let before = service.data();
+    let answer = ask(service, action, payload).await;
+    assert_eq!(
+        (&answer["ok"], &answer["error"]),
+        (&json!(false), &json!(text))
+    );
+    assert_eq!(service.data(), before, "{action}");
+}
+
+fn bass(gain: f64) -> Value {
+    let mut eq = flat_eq();
+    eq["bass"] = json!(gain);
+    eq
+}
+
+#[test]
+fn presets_are_saved_renamed_discarded_and_deleted() {
+    let dir = Scratch::new();
+    let service = service(dir.path());
+    block_on(async {
+        let s = &service;
+        act(s, "edit", json!({"eq": bass(2.0)})).await;
+        act(s, "save_as", json!({"name": "Warm"})).await;
+        let id = s.data()["selected"].clone();
+        act(s, "edit", json!({"eq": bass(3.0)})).await;
+        act(s, "revert", json!({"id": id})).await;
+        assert_eq!(s.data()["working"], bass(2.0));
+        act(s, "edit", json!({"eq": bass(3.0)})).await;
+        act(s, "save", json!({})).await;
+        assert_eq!(s.data()["presets"][0]["eq"], bass(3.0));
+        act(s, "rename", json!({"id": id, "name": " WARM "})).await; // its own name, in another case
+        assert_eq!(s.data()["presets"][0]["name"], json!("WARM"));
+        let taken = "A preset already uses that name.";
+        refused(s, "rename", json!({"id": id, "name": "more BASS"}), taken).await;
+
+        // A dialog that was open while another preset was chosen.
+        let changed = "The selected preset changed. Check it and try again.";
+        for action in ["rename", "delete", "revert"] {
+            refused(s, action, json!({"id": "flat", "name": "X"}), changed).await;
+        }
+
+        // A game's sound that came from a deleted preset stays as it is.
+        s.set_game(&json!("730"), &json!("Game")).await.unwrap();
+        act(s, "own_sound", json!({"enabled": true, "appid": "730"})).await;
+        s.set_game(&Value::Null, &json!("")).await.unwrap();
+        act(s, "delete", json!({"id": id})).await;
+        let data = s.data();
+        assert_eq!(data["presets"], json!([]));
+        assert_eq!(
+            (&data["selected"], &data["working"]),
+            (&json!("flat"), &flat_eq())
+        );
+        let game = &data["games"]["730"];
+        assert_eq!(
+            (&game["selected"], &game["working"]),
+            (&json!("flat"), &bass(3.0))
+        );
+        assert_eq!(on_disk(dir.path()), data);
+
+        for id in FACTORY_IDS {
+            act(s, "select", json!({"id": id})).await;
+            let renamed = "Built-in presets cannot be renamed.";
+            refused(s, "rename", json!({"id": id, "name": "X"}), renamed).await;
+            let deleted = "Built-in presets cannot be deleted.";
+            refused(s, "delete", json!({"id": id}), deleted).await;
+        }
+    });
+}
+
+#[test]
+fn only_the_legion_go_2_preset_sets_the_volume_boost() {
+    let dir = Scratch::new();
+    let service = service(dir.path());
+    block_on(async {
+        act(&service, "select", json!({"id": "more-bass"})).await;
+        assert_eq!(service.data()["boost"], json!(0.0));
+        act(&service, "select", json!({"id": "legion-go-2"})).await;
+        assert_eq!(service.data()["boost"], json!(9.0));
+        act(&service, "select", json!({"id": "flat"})).await;
+        assert_eq!(service.data()["boost"], json!(9.0));
+    });
+}
+
+#[test]
+fn a_game_sound_is_for_the_game_shown_and_can_be_forgotten_from_outside_it() {
+    let dir = Scratch::new();
+    let service = service(dir.path());
+    block_on(async {
+        let s = &service;
+        let changed = "The running game changed. Check the sound and try again.";
+        s.set_game(&json!("730"), &json!("Game")).await.unwrap();
+        refused(
+            s,
+            "own_sound",
+            json!({"enabled": true, "appid": "440"}),
+            changed,
+        )
+        .await;
+        let everyday = s.revision.get();
+        act(s, "own_sound", json!({"enabled": true, "appid": "730"})).await;
+        // Sent for the everyday sound, as the panel showed it.
+        refused(s, "reset", json!({"scope": ""}), changed).await;
+        act(s, "edit", json!({"eq": bass(5.0), "scope": "730"})).await;
+        s.set_game(&Value::Null, &json!("")).await.unwrap();
+        let late = s
+            .action(&json!("reset"), &json!({}), &json!(everyday))
+            .await;
+        assert_eq!(
+            late.unwrap()["error"],
+            json!("The game's sound was switched. Your change was not applied; try again.")
+        );
+        act(s, "forget_game", json!({"appid": "730"})).await;
+        let none = "That game has no sound of its own.";
+        refused(s, "forget_game", json!({"appid": "730"}), none).await;
+        assert_eq!(s.data()["games"], json!({}));
+
+        // Forgotten while it runs: back to the everyday sound.
+        s.set_game(&json!("730"), &json!("Game")).await.unwrap();
+        act(s, "own_sound", json!({"enabled": true, "appid": "730"})).await;
+        act(s, "edit", json!({"eq": bass(5.0)})).await;
+        act(s, "forget_game", json!({"appid": "730"})).await;
+        assert_eq!(
+            (&s.data()["scope"], &s.data()["working"]),
+            (&json!(""), &flat_eq())
+        );
+    });
+}
+
+#[test]
+fn an_exported_preset_comes_back_and_a_bad_file_changes_nothing() {
+    let dir = Scratch::new();
+    let home = dk::fs::realpath(dir.path()).join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let service = service(dir.path());
+    if cfg!(windows) {
+        return; // Paths from the panel start with /.
+    }
+    block_on(async {
+        let s = &service;
+        act(s, "edit", json!({"eq": bass(2.0)})).await;
+        act(s, "save_as", json!({"name": "Warm"})).await;
+        act(s, "edit", json!({"eq": bass(3.0)})).await; // The sound as it is now, not as saved.
+        let path = act(s, "export", json!({})).await["path"].clone();
+        let bank = act(s, "export", json!({"all": true})).await["path"].clone();
+        let working = s.data()["working"].clone();
+        let answer = act(s, "import", json!({"path": path})).await;
+        assert_eq!(
+            answer["message"],
+            json!("Imported 1 preset. Select one to hear it.")
+        );
+        let data = s.data();
+        assert_eq!(data["presets"][1]["eq"], bass(3.0));
+        assert_ne!(data["presets"][1]["name"], json!("Warm"));
+        assert_eq!(data["working"], working);
+        act(s, "import", json!({"path": bank})).await;
+        assert_eq!(s.data()["presets"][2]["eq"], bass(2.0));
+
+        let bad = home.join("bad.json");
+        std::fs::write(&bad, "{").unwrap();
+        let before = s.data();
+        let answer = ask(s, "import", json!({"path": bad.to_str()})).await;
+        assert_eq!(answer["ok"], json!(false));
+        assert_eq!(s.data(), before);
+
+        act(s, "save_as", json!({"name": "Two"})).await;
+        let bank = act(s, "export", json!({"all": true})).await["path"].clone();
+        let more =
+            || create_preset(&mut s.data.borrow_mut(), Some(&json!("More")), &flat_eq()).unwrap();
+        while s.data()["presets"].as_array().unwrap().len() < MAX_PRESETS - 1 {
+            more();
+        }
+        let room = "This file has 4 presets; there is room for 1.";
+        refused(s, "import", json!({"path": bank}), room).await;
+        more();
+        let full = "The preset library is full. Delete some presets first.";
+        refused(s, "import", json!({"path": path}), full).await;
+    });
+}
+
+#[test]
+fn without_audio_the_presets_still_work_and_eq_says_why_it_cannot() {
+    let dir = Scratch::new();
+    let mut runtime = Runtime::new(&dir.path().join("runtime"), dir.path()).unwrap();
+    runtime.supported = false;
+    runtime.reason = Some("No audio tools.".into());
+    let service = Service::new(
+        Store::new(&dir.path().join("settings")).unwrap(),
+        Rc::new(runtime),
+        PresetFiles::new(dir.path()),
+        "0.0.0".into(),
+    )
+    .unwrap();
+    block_on(async {
+        service.start().await;
+        assert_eq!(*service.phase.borrow(), "unavailable");
+        act(&service, "edit", json!({"eq": bass(2.0)})).await;
+        act(&service, "save_as", json!({"name": "Warm"})).await;
+        let on = json!({"enabled": true});
+        refused(&service, "enable", on, "No audio tools.").await;
+        assert_eq!(on_disk(dir.path())["working"], bass(2.0));
+        service.close().await;
+    });
+}

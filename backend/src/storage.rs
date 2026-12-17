@@ -506,6 +506,139 @@ mod tests {
         }
     }
 
+    fn settings(dir: &Path) -> Store {
+        Store::new(&dir.join("settings")).unwrap()
+    }
+
+    #[test]
+    fn broken_settings_come_back_from_the_last_good_copy_or_are_left_alone() {
+        let dir = crate::py::Scratch::new();
+        let mut state = initial_state();
+        state["working"]["bass"] = serde_json::json!(3.0);
+        settings(dir.path()).save(&state).unwrap();
+        let mut store = settings(dir.path());
+        assert_eq!(
+            (store.load().unwrap(), store.warning),
+            (state.clone(), None)
+        );
+        for broken in ["", "{", "\0\0\0\0", r#"{"version": 99}"#] {
+            std::fs::write(settings(dir.path()).path, broken).unwrap();
+            let mut store = settings(dir.path());
+            assert_eq!(store.load().unwrap(), state, "{broken:?}");
+            assert_eq!(store.warning.as_deref(), Some(RECOVERED));
+            store.save(&state).unwrap();
+        }
+        // Neither can be read: refused, never replaced by defaults.
+        let store = settings(dir.path());
+        std::fs::write(&store.path, "{").unwrap();
+        std::fs::write(&store.backup, "[").unwrap();
+        let e = settings(dir.path()).load().unwrap_err();
+        assert!(e.message().contains("Existing files were preserved"), "{e}");
+        let kept: Vec<_> = std::fs::read_dir(dir.path().join("settings"))
+            .unwrap()
+            .map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap())
+            .collect();
+        assert!(kept.iter().any(|t| t == "{"), "{kept:?}");
+        assert!(kept.iter().any(|t| t == "["), "{kept:?}");
+    }
+
+    #[test]
+    fn the_largest_library_is_still_readable() {
+        let dir = crate::py::Scratch::new();
+        let mut state = initial_state();
+        let mut eq = crate::model::flat_eq();
+        for band in eq["bands"].as_array_mut().unwrap() {
+            *band = serde_json::json!({"type": "highshelf", "frequency": 12345.678, "gain": -11.123, "q": 0.234});
+        }
+        let name = "😀".repeat(60);
+        for _ in 0..crate::model::MAX_PRESETS {
+            crate::model::create_preset(&mut state, Some(&serde_json::json!("n")), &eq).unwrap();
+        }
+        for i in 0..crate::model::MAX_GAMES {
+            state["games"][format!("{i:020}")] =
+                serde_json::json!({"name": name, "selected": "flat", "working": eq});
+        }
+        settings(dir.path()).save(&state).unwrap();
+        assert_eq!(settings(dir.path()).load().unwrap(), state);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preset_files_stay_inside_the_home_folder() {
+        use serde_json::json;
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = crate::py::Scratch::new();
+        let root = dk::fs::realpath(dir.path());
+        std::fs::create_dir_all(root.join("home/sub")).unwrap();
+        std::fs::create_dir(root.join("other")).unwrap();
+        // Links above the home folder are the system's: /home itself may be one.
+        symlink(root.join("home"), root.join("link")).unwrap();
+        let files = PresetFiles::new(&root.join("link"));
+        let path = |p: &str| json!(root.join(p).to_str().unwrap());
+        let read = |p: &Value| files.read(Some(p)).map_err(|e| e.message().to_owned());
+        let refused = |p: &Value, text: &str| assert_eq!(read(p), Err(text.into()), "{p}");
+
+        let good = path("home/sub/good.json");
+        std::fs::write(good.as_str().unwrap(), "\u{feff}{}").unwrap();
+        assert_eq!(read(&good).unwrap(), "{}");
+        assert_eq!(read(&path("link/sub/good.json")).unwrap(), "{}");
+
+        std::fs::write(root.join("other/x.json"), "{}").unwrap();
+        let outside = "Choose a path inside your home directory.";
+        refused(&path("other/x.json"), outside);
+        refused(&path("home/../other/x.json"), outside);
+        refused(&json!("/etc/passwd"), outside);
+        refused(&json!("home/x.json"), "An absolute file path is required.");
+        refused(&Value::Null, "Choose a path in your home directory.");
+        symlink(root.join("other"), root.join("home/out")).unwrap();
+        refused(&path("home/out/x.json"), outside);
+        symlink(root.join("home/sub"), root.join("home/in")).unwrap();
+        let linked = "Symbolic link paths are not supported for preset exchange.";
+        refused(&path("home/in/good.json"), linked);
+
+        refused(
+            &path("home/none.json"),
+            "That file is no longer there. Choose another one.",
+        );
+        refused(&path("home/sub"), "Choose a .json preset file.");
+        std::fs::create_dir(root.join("home/dir.json")).unwrap();
+        refused(&path("home/dir.json"), "Choose a regular preset file.");
+        nix::unistd::mkfifo(
+            &root.join("home/fifo.json"),
+            nix::sys::stat::Mode::from_bits_truncate(0o600),
+        )
+        .unwrap();
+        refused(&path("home/fifo.json"), "Choose a regular preset file."); // and no wait for a writer
+        std::fs::write(root.join("home/bytes.json"), b"\xff\xfe").unwrap();
+        refused(
+            &path("home/bytes.json"),
+            "Preset files must use UTF-8 text.",
+        );
+        std::fs::write(root.join("home/big.json"), vec![b' '; MAX_IMPORT_BYTES + 1]).unwrap();
+        refused(
+            &path("home/big.json"),
+            "Preset files must be no larger than 256 KiB.",
+        );
+
+        // An export never replaces a file and is private.
+        let write = |d: &Value| files.write(&json!({}), "Warm", Some(d));
+        let first = write(&path("home/sub")).unwrap();
+        std::fs::write(&first, "mine").unwrap();
+        let second = write(&path("home/sub")).unwrap();
+        assert!(second.ends_with("/Warm-2.json"), "{second}");
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "mine");
+        let mode = std::fs::metadata(&second).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(write(&path("other")).is_err());
+        assert!(write(&path("home/out")).is_err());
+        assert_eq!(std::fs::read_dir(root.join("other")).unwrap().count(), 1);
+        let default = files.write(&json!({}), "Warm", None).unwrap();
+        assert!(
+            default.ends_with("/home/Documents/DeckyEQ/Warm.json"),
+            "{default}"
+        );
+    }
+
     #[test]
     fn slugs_keep_unicode() {
         let cases = [

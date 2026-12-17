@@ -166,6 +166,7 @@ describe("refused edits", () => {
     h.controller.edit({ ...flatEQ(), bass: 4 });
     await h.controller.flush();
     expect(refused).toHaveBeenCalledExactlyOnceWith("Readback failed");
+    expect(h.controller.getSnapshot().saving).toBe(false);  // Not "Applying…" for good.
     await h.controller.refresh();
     expect(refused).toHaveBeenCalledOnce();  // Polling the same error again does not repeat it.
     vi.mocked(h.transport.perform).mockRejectedValueOnce(new Error("socket closed"));
@@ -349,6 +350,14 @@ describe("queue promises (audit mutations)", () => {
 });
 
 describe("export notice", () => {
+  it("passes on what the backend says about an import", async () => {
+    const h = harness(); await h.controller.refresh();
+    const message = "Imported 2 presets. Select one to hear it.";
+    vi.mocked(h.transport.perform).mockResolvedValueOnce({ ok: true, state: structuredClone(h.state), message });
+    await h.controller.action("import");
+    expect(h.controller.getSnapshot().note).toBe(message);
+    h.controller.dispose();
+  });
   it("names the exported file from the home folder when it is inside it, otherwise in full", async () => {
     const h = harness(); await h.controller.refresh();
     for (const [home, path, shown] of [

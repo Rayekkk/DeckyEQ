@@ -189,3 +189,75 @@ fn the_frequency_parity_vectors_match() {
     }
     assert_eq!(flat_eq(), fixture["flat"]);
 }
+
+#[test]
+fn broken_settings_are_refused_whole() {
+    let mut good = initial_state();
+    switch_scope_to_a_game(&mut good);
+    assert_eq!(validate_state(&good).unwrap(), good);
+    for (pointer, value) in [
+        ("/version", json!(99)),
+        ("/version", json!(2.0)),
+        ("/enabled", json!(1)),
+        ("/speakers_only", Value::Null),
+        ("/target", json!("a\nb")),
+        ("/target", json!("x".repeat(513))),
+        ("/boost", json!(99)),
+        ("/working", json!({})),
+        ("/presets", json!({})),
+        (
+            "/presets",
+            json!([{"id": "flat", "name": "X", "eq": flat_eq()}]),
+        ),
+        ("/games", json!([])),
+        ("/games", json!({"x": {"name": "X", "working": flat_eq()}})),
+        ("/games/730/name", json!("")),
+        ("/games/730/working/bass", json!("loud")),
+        ("/scope", json!("440")),
+        ("/scope", json!("")),
+        ("/outside", Value::Null),
+    ] {
+        let mut state = good.clone();
+        *state.pointer_mut(pointer).unwrap() = value.clone();
+        let e = validate_state(&state).expect_err(&format!("{pointer} {value}"));
+        assert!(is_eq(&e), "{pointer}: {e}");
+    }
+}
+
+fn switch_scope_to_a_game(state: &mut Value) {
+    state["games"] =
+        json!({"730": {"name": "Game", "selected": "more-bass", "working": flat_eq()}});
+    switch_scope(state, "730");
+}
+
+#[test]
+fn names_that_disguise_or_hide_are_refused_when_new_and_kept_when_saved() {
+    for bad in ["", "  ", "a\nb", "a\u{202e}b", "a\u{200b}b", "\u{3164}"] {
+        assert!(name(Some(&json!(bad)), false).is_err(), "{bad:?}");
+    }
+    assert!(name(Some(&json!("x".repeat(name_length() + 1))), false).is_err());
+    assert_eq!(
+        name(Some(&json!(" Głośniki 🎧 ")), false).unwrap(),
+        "Głośniki 🎧"
+    );
+    for saved in ["a\u{202e}b", "a\u{7f}b"] {
+        assert_eq!(name(Some(&json!(saved)), true).unwrap(), saved);
+    }
+    // A game's title comes from Steam: cleaned, not refused.
+    assert_eq!(
+        game_name(Some(&json!("Ha\u{202e}des")), false).unwrap(),
+        "Hades"
+    );
+}
+
+#[test]
+fn a_shelf_q_is_capped_where_it_would_resonate() {
+    let mut eq = flat_eq();
+    for (band, kind) in [(0, "lowshelf"), (1, "peaking")] {
+        eq["bands"][band]["type"] = json!(kind);
+        eq["bands"][band]["q"] = json!(5.0);
+    }
+    let eq = validate_eq(Some(&eq), false).unwrap();
+    assert_eq!(eq["bands"][0]["q"], json!(limit("shelf_q_max")));
+    assert_eq!(eq["bands"][1]["q"], json!(5.0));
+}

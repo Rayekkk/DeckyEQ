@@ -153,6 +153,21 @@ it("reports the running game again after the backend restarted on its own", asyn
   expect(decky.setGame).toHaveBeenCalledTimes(3);  // Once reported, it is left alone.
 });
 
+it("asks the hidden backend nothing without a game, and at most every 30 s during one", async () => {
+  const { visibility } = await setup(true);
+  visibility(false);
+  await tick(4000);
+  decky.status.mockClear();
+  await tick(120_000);
+  expect(decky.status).not.toHaveBeenCalled();
+  Router.MainRunningApp = { appid: 1145360, display_name: "Hades" };
+  await tick(4000);
+  decky.status.mockClear();
+  await tick(120_000);
+  expect(decky.status.mock.calls.length).toBeGreaterThan(0);  // A backend that restarted alone forgot the game.
+  expect(decky.status.mock.calls.length).toBeLessThanOrEqual(4);
+});
+
 it("says once when a game's sound could not be applied and does not retry every tick", async () => {
   await setup(true);
   expect(decky.setGame).toHaveBeenCalledWith("", "");  // At load: no game, whatever a reboot left active.

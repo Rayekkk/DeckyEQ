@@ -1192,6 +1192,7 @@ impl Runtime {
                 return Err(eq_error("DeckyEQ is unloading."));
             }
             if self.returncode().is_some() {
+                sleep(SETTLE_SECONDS).await; // Its last words may still be in the pipe.
                 let log = private(&self.log_text());
                 return Err(eq_error(format!(
                     "PipeWire could not start the equalizer: {}",
