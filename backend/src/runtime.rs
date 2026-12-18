@@ -890,8 +890,9 @@ impl Runtime {
             if own != unity {
                 writes.push((SINK_NAME.to_owned(), unity));
             }
-            if factor > 1.0 {
-                writes.reverse(); // Never louder in between.
+            // Never louder in between: a muted filter is unmuted only once the output is muted.
+            if factor > 1.0 && !own.mute {
+                writes.reverse();
             }
             for (name, level) in &writes {
                 self.put_level(name, level).await?;

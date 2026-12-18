@@ -37,6 +37,8 @@ All notable changes to DeckyEQ, newest first.
 - On a slow microSD card, saving settings no longer delays the reaction to plugging in headphones, nor the
   panel.
 - Decky's log no longer gets the names of headphones, nor the address of Bluetooth ones.
+- Choosing DeckyEQ as Steam's output while its own volume is muted and above 100% no longer lets a moment of
+  sound through.
 - A malformed answer from the audio tools while DeckyEQ 1.0's volumes are restored is reported as invalid
   data, not as an unexpected error.
 

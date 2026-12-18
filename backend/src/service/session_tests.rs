@@ -993,6 +993,19 @@ fn choosing_deckyeq_in_steam_keeps_the_volume_heard() {
             assert_eq!(s.audio.borrow().own["mute"], json!(false));
             assert_eq!(set(), [SPEAKER, SINK_NAME]); // Never heard in between.
 
+            // Muted and above 100%: the output is muted before the filter is unmuted.
+            s.audio.borrow_mut().sinks[0]["mute"] = json!(false);
+            choose(UNITY_VOLUME * 2, true);
+            s.event().await;
+            assert_eq!(s.level(0), 45864 * 2);
+            assert_eq!(s.audio.borrow().sinks[0]["mute"], json!(true));
+            assert_eq!(
+                s.audio.borrow().own["volume"]["front-left"]["value"],
+                json!(UNITY_VOLUME)
+            );
+            assert_eq!(s.audio.borrow().own["mute"], json!(false));
+            assert_eq!(set(), [SPEAKER, SINK_NAME]);
+
             // Settled: nothing is written again.
             s.audio.borrow_mut().writes.clear();
             s.event().await;
