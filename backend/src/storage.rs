@@ -506,6 +506,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn folders_made_by_many_at_once_are_no_error_but_a_missing_one_is() {
+        let dir = crate::py::Scratch::new();
+        for round in 0..50 {
+            let folder = dir.path().join(format!("{round}/a/b/c"));
+            let together = std::sync::Barrier::new(8);
+            std::thread::scope(|scope| {
+                for _ in 0..8 {
+                    scope.spawn(|| {
+                        together.wait();
+                        safe_directory(&folder).unwrap();
+                    });
+                }
+            });
+            assert!(folder.is_dir());
+        }
+        assert!(safe_directory(&dir.path().join("x".repeat(300))).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_file_becomes_private_and_is_never_written_through_a_link() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = crate::py::Scratch::new();
+        let (path, link) = (dir.path().join("file"), dir.path().join("link"));
+        std::fs::write(&path, "old").unwrap();
+        std::fs::set_permissions(&path, PermissionsExt::from_mode(0o644)).unwrap();
+        symlink(&path, &link).unwrap();
+        assert!(atomic_json(&link, &serde_json::json!({})).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+        atomic_json(&path, &serde_json::json!({})).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}\n");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
     fn settings(dir: &Path) -> Store {
         Store::new(&dir.join("settings")).unwrap()
     }
@@ -540,6 +576,39 @@ mod tests {
             .collect();
         assert!(kept.iter().any(|t| t == "{"), "{kept:?}");
         assert!(kept.iter().any(|t| t == "["), "{kept:?}");
+    }
+
+    #[test]
+    fn settings_that_cannot_be_read_come_from_the_last_good_copy_and_stay() {
+        let dir = crate::py::Scratch::new();
+        let mut state = initial_state();
+        state["working"]["bass"] = serde_json::json!(3.0);
+        let mut store = settings(dir.path());
+        store.save(&state).unwrap();
+        // A folder in its place: an error of the system, not damaged content.
+        std::fs::remove_file(&store.path).unwrap();
+        std::fs::create_dir(&store.path).unwrap();
+        assert_eq!(store.load().unwrap(), state);
+        assert_eq!(store.warning.as_deref(), Some(RECOVERED));
+        assert!(store.path.is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_settings_are_neither_read_nor_written() {
+        let dir = crate::py::Scratch::new();
+        let mut store = settings(dir.path());
+        store.save(&initial_state()).unwrap();
+        std::fs::remove_file(&store.backup).unwrap();
+        let other = dir.path().join("other");
+        std::fs::rename(&store.path, &other).unwrap();
+        std::os::unix::fs::symlink(&other, &store.path).unwrap();
+        assert!(store.load().is_err());
+        let mut state = initial_state();
+        state["working"]["bass"] = serde_json::json!(3.0);
+        let before = std::fs::read_to_string(&other).unwrap();
+        assert!(store.save(&state).is_err());
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), before);
     }
 
     #[test]
@@ -589,7 +658,12 @@ mod tests {
         refused(&path("home/../other/x.json"), outside);
         refused(&json!("/etc/passwd"), outside);
         refused(&json!("home/x.json"), "An absolute file path is required.");
-        refused(&Value::Null, "Choose a path in your home directory.");
+        let invalid = "Choose a path in your home directory.";
+        refused(&Value::Null, invalid);
+        refused(
+            &path(&format!("home/sub{}/good.json", "/.".repeat(2048))),
+            invalid,
+        );
         symlink(root.join("other"), root.join("home/out")).unwrap();
         refused(&path("home/out/x.json"), outside);
         symlink(root.join("home/sub"), root.join("home/in")).unwrap();
@@ -599,6 +673,10 @@ mod tests {
         refused(
             &path("home/none.json"),
             "That file is no longer there. Choose another one.",
+        );
+        refused(
+            &path(&format!("home/{}.json", "x".repeat(300))),
+            "That file cannot be read. Choose another one.",
         );
         refused(&path("home/sub"), "Choose a .json preset file.");
         std::fs::create_dir(root.join("home/dir.json")).unwrap();
@@ -636,6 +714,13 @@ mod tests {
         assert!(
             default.ends_with("/home/Documents/DeckyEQ/Warm.json"),
             "{default}"
+        );
+        // Nobody can make a file in /proc, not even root.
+        let proc = PresetFiles::new(Path::new("/proc"));
+        let e = proc.write(&json!({}), "Warm", Some(&json!("/proc")));
+        assert_eq!(
+            e.unwrap_err().message(),
+            "Cannot save there. Choose another folder."
         );
     }
 
@@ -700,6 +785,11 @@ mod tests {
             (
                 format!("x{}", poland.repeat(30)),
                 format!("x{}", poland.repeat(29)),
+            ),
+            // a single indicator in the title is a character like any other
+            (
+                format!("{}🇵xy", "a".repeat(59)),
+                format!("{}🇵", "a".repeat(59)),
             ),
             // a letter with its combining mark, an emoji with its skin tone
             ("e\u{301}".repeat(31), "e\u{301}".repeat(30)),

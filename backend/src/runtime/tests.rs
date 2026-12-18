@@ -545,18 +545,32 @@ mod processes {
         });
     }
 
+    impl Runtime {
+        /// From here on, the only audio events are those the test sends.
+        pub(crate) fn events_for_tests(&self) -> impl Fn(&str) + use<> {
+            let (tx, rx) = mpsc::unbounded_channel();
+            let child = Command::new("sleep").arg("60").kill_on_drop(true).spawn();
+            *self.subscriber.borrow_mut() = Some(Rc::new(Subscriber {
+                child: RefCell::new(child.unwrap()),
+                lines: tokio::sync::Mutex::new(rx),
+                reader: tokio::task::spawn_local(async {}),
+            }));
+            move |event: &str| tx.send(Line::Text(event.into())).unwrap_or_default()
+        }
+
+        /// As if the filter had started and was last read back `seconds` earlier.
+        pub(crate) fn age_for_tests(&self, seconds: f64) {
+            let mut st = self.st.borrow_mut();
+            st.started_at -= seconds;
+            st.verified_at -= seconds;
+        }
+    }
+
     /// A subscription that reports what the test sends.
     fn reports(dir: &Path) -> (Runtime, impl Fn(&str) + use<>) {
         let runtime = runtime(dir);
-        let (tx, rx) = mpsc::unbounded_channel();
-        let child = Command::new("sleep").arg("60").kill_on_drop(true).spawn();
-        *runtime.subscriber.borrow_mut() = Some(Rc::new(Subscriber {
-            child: RefCell::new(child.unwrap()),
-            lines: tokio::sync::Mutex::new(rx),
-            reader: tokio::task::spawn_local(async {}),
-        }));
+        let say = runtime.events_for_tests();
         runtime.st.borrow_mut().target_index = Some(1);
-        let say = move |event: &str| tx.send(Line::Text(event.into())).unwrap_or_default();
         (runtime, say)
     }
 

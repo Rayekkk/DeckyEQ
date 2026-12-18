@@ -33,6 +33,10 @@ struct Audio {
     /// WirePlumber never links the filter.
     unlinked: bool,
     refuses: Refuses,
+    /// A tool that fails, and the class of its error.
+    broken: Option<(&'static str, &'static str)>,
+    /// Happens while the next filter starts.
+    starting: Option<fn(&mut Audio)>,
     /// How often the outputs were listed.
     scans: usize,
 }
@@ -86,8 +90,14 @@ fn answer(
     if audio.dead {
         return Err(Error::new("ToolError", "no answer"));
     }
+    if let Some((_, class)) = audio.broken.filter(|(name, _)| *name == tool) {
+        return Err(Error::new(class, "no answer"));
+    }
     if tool == "pw-dump" && args.is_empty() {
         audio.gone = false; // Only a start reads the whole graph.
+        if let Some(change) = audio.starting.take() {
+            change(audio);
+        }
     }
     Ok(match (tool, args.as_slice()) {
         ("pw-dump", _) if !live || audio.gone => if args.is_empty() { "[]" } else { "" }.to_owned(),
@@ -202,6 +212,8 @@ fn session<F: std::future::Future<Output = ()>>(
         gone: false,
         unlinked: false,
         refuses: Refuses::Nothing,
+        broken: None,
+        starting: None,
         scans: 0,
     }));
     let runtime = Rc::new(runtime);
@@ -287,6 +299,26 @@ impl Session {
         self.service.sync(&data, VERIFY_SECONDS).await.unwrap();
     }
 
+    /// A pass of the monitor without an event, as every VERIFY_SECONDS, when the last readback is old.
+    async fn heartbeat(&self) -> Result<(), Error> {
+        self.service.runtime.age_for_tests(VERIFY_SECONDS + 1.0);
+        self.service.retry_at.set(now() + 0.3); // A short wait instead of VERIFY_SECONDS.
+        self.service.owed.set(false);
+        self.service.watch_once().await
+    }
+
+    /// The filter ends on its own; the next one will not.
+    async fn crash(&self) {
+        let crash = self.dir.path().join("crash");
+        std::fs::write(&crash, "").unwrap();
+        let runtime = &self.service.runtime;
+        self.until("ended", || {
+            runtime.returncode().is_some() && !runtime.log_text().is_empty()
+        })
+        .await;
+        std::fs::remove_file(crash).unwrap();
+    }
+
     fn phase(&self) -> String {
         self.service.phase.borrow().clone()
     }
@@ -347,8 +379,10 @@ fn headphones_silence_the_speaker_sound_at_once_and_speakers_bring_it_back() {
             assert_eq!(get(&muted, LEVEL), Some(MUTED));
             assert_eq!(get(&muted, "stage:gain"), Some(0.0));
 
-            // Edits meanwhile wait for the speakers.
+            // Edits meanwhile wait for the speakers and need no audio tool.
+            s.audio.borrow_mut().dead = true;
             s.act("edit", json!({"eq": bass(2.0)})).await;
+            s.audio.borrow_mut().dead = false;
             assert!(!s.service.runtime.has_process());
             s.port("analog-output-speaker");
             s.event().await;
@@ -394,15 +428,7 @@ fn a_filter_that_crashes_is_paused_and_keeps_its_backoff() {
         |_| {},
         |s| async move {
             s.enable().await;
-            std::fs::write(s.dir.path().join("crash"), "").unwrap();
-            for _ in 0..100 {
-                if s.service.runtime.returncode().is_some()
-                    && !s.service.runtime.log_text().is_empty()
-                {
-                    break;
-                }
-                sleep(0.05).await;
-            }
+            s.crash().await;
             assert!(!s.service.runtime.running());
             s.event().await;
             assert_eq!(s.phase(), "error");
@@ -421,7 +447,6 @@ fn a_filter_that_crashes_is_paused_and_keeps_its_backoff() {
             assert_eq!(waits, [8.0, 16.0, 32.0, 60.0, 60.0]);
 
             // Running again, but one that keeps dying must not start over at 8 seconds.
-            std::fs::remove_file(s.dir.path().join("crash")).unwrap();
             s.event().await;
             assert_eq!(s.phase(), "active");
             assert_eq!(s.service.retry_at.get(), 0.0);
@@ -772,7 +797,11 @@ fn a_silent_tool_costs_neither_the_sound_nor_the_monitor() {
             })
             .await;
             assert!(s.service.runtime.running());
-            s.until("paused", || s.phase() == "error").await;
+            s.until("paused", || {
+                assert!(s.service.tool_errors.get() <= TOOL_RETRIES);
+                s.phase() == "error"
+            })
+            .await;
             assert!(!s.service.runtime.has_process());
             monitor.abort();
             s.audio.borrow_mut().dead = false;
@@ -789,6 +818,7 @@ fn audio_that_answers_late_at_boot_is_waited_for() {
             s.service.start().await;
             assert_eq!(s.phase(), "connecting");
             assert_eq!(*s.service.error.borrow(), None);
+            s.act("edit", json!({"eq": bass(1.0)})).await; // Kept for when it answers.
             // However long it takes.
             s.service.tool_errors.set(TOOL_RETRIES);
             s.until("another try", || s.service.tool_errors.get() > TOOL_RETRIES)
@@ -796,8 +826,7 @@ fn audio_that_answers_late_at_boot_is_waited_for() {
             assert_eq!(s.phase(), "connecting");
             s.audio.borrow_mut().dead = false;
             s.until("EQ on", || s.phase() == "active").await;
-            let working = s.service.data()["working"].clone();
-            assert!(s.plays(&working));
+            assert!(s.plays(&bass(1.0)));
             s.service.close().await;
         },
     );
@@ -1102,4 +1131,356 @@ fn slider_edits_need_no_rescan_and_reach_the_disk_soon_after_or_at_the_unload() 
             assert_eq!(s.refused("reset", json!({})).await, "DeckyEQ is unloading.");
         },
     );
+}
+
+#[test]
+fn the_monitor_follows_the_headphones_and_looks_again_soon_after_a_hiccup() {
+    session(
+        |_| {},
+        |s| async move {
+            s.enable().await;
+            let say = s.service.runtime.events_for_tests();
+            s.service.start().await;
+            for (port, phase) in [("headphones", "bypassed"), ("speaker", "active")] {
+                s.port(port);
+                say("Event 'change' on sink #1");
+                s.until(phase, || s.phase() == phase).await;
+            }
+
+            // The monitor has just begun its long wait.
+            s.audio.borrow_mut().dead = true;
+            s.refused("edit", json!({"eq": bass(-2.0)})).await;
+            assert_eq!(s.phase(), "active", "the last sound plays on");
+            s.audio.borrow_mut().dead = false;
+            s.until("checked", || !s.service.owed.get()).await;
+            assert!(s.plays(&bass(4.0)));
+            s.service.close().await;
+        },
+    );
+}
+
+#[test]
+fn a_heartbeat_rebuilds_a_lost_filter_but_not_one_whose_tool_is_silent() {
+    session(
+        |_| {},
+        |s| async move {
+            s.enable().await;
+            let say = s.service.runtime.events_for_tests();
+            s.audio.borrow_mut().gone = true;
+            s.heartbeat().await.unwrap();
+            assert!(!s.audio.borrow().gone, "started again");
+            assert!(s.plays(&bass(4.0)));
+
+            s.audio.borrow_mut().dead = true;
+            let e = s.heartbeat().await.unwrap_err();
+            assert_eq!(e.name(), "ToolError");
+            assert!(s.service.runtime.running());
+            s.audio.borrow_mut().dead = false;
+
+            // With EQ off, the outputs are listed after an event only.
+            s.act("enable", json!({"enabled": false})).await;
+            let scans = s.audio.borrow().scans;
+            s.heartbeat().await.unwrap();
+            assert_eq!(s.audio.borrow().scans, scans);
+            s.audio.borrow_mut().sinks.pop();
+            say("Event 'remove' on card #2");
+            s.service.watch_once().await.unwrap();
+            assert_eq!(s.service.runtime.outputs().len(), 1);
+        },
+    );
+}
+
+#[test]
+fn after_a_failure_only_the_end_of_the_wait_or_another_output_starts_the_filter() {
+    session(
+        |_| {},
+        |s| async move {
+            s.enable().await;
+            let say = s.service.runtime.events_for_tests();
+            let fail = async || {
+                s.service.runtime.stop(false).await.unwrap();
+                s.service.failed(&eq_error("no audio"));
+                s.service.retry_at.set(now() + 60.0);
+            };
+            fail().await;
+            say("Event 'change' on card #2");
+            s.service.watch_once().await.unwrap();
+            s.service.owed.set(false);
+            s.act("edit", json!({"eq": bass(1.0)})).await;
+            assert_eq!(s.phase(), "error");
+            assert!(!s.service.runtime.has_process());
+
+            s.service.retry_at.set(now() + 2.0);
+            let pass = s.service.watch_once();
+            let limit = std::time::Duration::from_secs(12); // Less than VERIFY_SECONDS.
+            tokio::time::timeout(limit, pass).await.unwrap().unwrap();
+            assert_eq!(s.phase(), "active");
+            assert!(s.plays(&bass(1.0)));
+
+            fail().await;
+            s.act("output", json!({"target": HEADSET, "speakers_only": false}))
+                .await;
+            assert_eq!(s.service.runtime.target().as_deref(), Some(HEADSET));
+            assert!(s.plays(&bass(1.0)));
+        },
+    );
+}
+
+#[test]
+fn a_filter_that_ends_long_after_its_start_is_started_again_without_an_error() {
+    session(
+        |_| {},
+        |s| async move {
+            s.enable().await;
+            s.crash().await;
+            s.service.runtime.age_for_tests(CRASH_SECONDS + 1.0);
+            s.event().await;
+            assert_eq!(s.phase(), "active");
+            assert_eq!(*s.service.error.borrow(), None);
+            assert!(s.plays(&bass(4.0)));
+
+            // An edit may be the first to find out.
+            s.crash().await;
+            s.service.runtime.age_for_tests(CRASH_SECONDS + 1.0);
+            s.act("edit", json!({"eq": bass(1.0)})).await;
+            assert!(s.plays(&bass(1.0)));
+        },
+    );
+}
+
+#[test]
+fn the_filter_moves_to_the_output_chosen() {
+    session(
+        |_| {},
+        |s| async move {
+            s.enable().await;
+            s.audio.borrow_mut().writes.clear();
+            s.act("output", json!({"target": HEADSET, "speakers_only": true}))
+                .await;
+            assert_eq!(s.phase(), "bypassed");
+            assert!(!s.service.runtime.has_process());
+            // The speakers play on without a gap: only headphones on the same output are worth silence.
+            for write in &s.audio.borrow().writes {
+                let controls = written(write.last().unwrap());
+                assert_ne!(get(&controls, LEVEL), Some(MUTED));
+            }
+
+            s.act("output", json!({"target": SPEAKER, "speakers_only": true}))
+                .await;
+            assert!(s.plays(&bass(4.0)));
+            s.act("output", json!({"target": HEADSET, "speakers_only": false}))
+                .await;
+            assert_eq!(s.phase(), "standby");
+            assert_eq!(s.service.runtime.target().as_deref(), Some(HEADSET));
+            assert!(s.plays(&bass(4.0)));
+            let scans = s.audio.borrow().scans;
+            s.act("edit", json!({"eq": bass(1.0)})).await;
+            assert!(s.plays(&bass(1.0)));
+            assert_eq!(s.audio.borrow().scans, scans, "a slider needs no rescan");
+
+            // Off and on: still the output chosen, not the one in use.
+            s.act("enable", json!({"enabled": false})).await;
+            s.act("enable", json!({"enabled": true})).await;
+            assert_eq!(s.service.data()["target"], json!(HEADSET));
+        },
+    );
+}
+
+#[test]
+fn an_output_that_changes_while_the_filter_starts_is_no_error() {
+    session(
+        |_| {},
+        |s| async move {
+            s.audio.borrow_mut().starting =
+                Some(|a| a.sinks[0]["active_port"] = json!("headphones"));
+            s.act("enable", json!({"enabled": true})).await;
+            assert_eq!(s.phase(), "bypassed");
+            assert!(!s.service.runtime.has_process());
+
+            s.port("speaker");
+            s.audio.borrow_mut().starting = Some(|a| drop(a.sinks.remove(0)));
+            s.event().await;
+            assert_eq!(s.phase(), "waiting");
+            assert_eq!(*s.service.error.borrow(), None);
+            assert!(!s.service.runtime.has_process());
+        },
+    );
+}
+
+#[test]
+fn a_tool_that_stops_answering_halfway_leaves_the_filter_running() {
+    session(
+        |_| {},
+        |s| async move {
+            s.enable().await;
+            s.service.runtime.age_for_tests(VERIFY_SECONDS + 1.0);
+            s.audio.borrow_mut().broken = Some(("pw-dump", "ToolError"));
+            s.refused("refresh", json!({})).await;
+            assert!(s.service.runtime.running());
+
+            // Between a refused edit and its undoing.
+            s.service.owed.set(false);
+            s.audio.borrow_mut().broken = Some(("pactl", "ToolError"));
+            s.audio.borrow_mut().refuses = Refuses::Writes;
+            let error = s.refused("edit", json!({"eq": bass(-2.0)})).await;
+            assert!(error.contains("did not confirm"), "{error}");
+            assert!(s.service.runtime.running());
+            assert!(s.service.owed.get(), "the monitor undoes it");
+            assert_eq!(s.phase(), "active");
+        },
+    );
+}
+
+#[test]
+fn a_rebuild_that_fails_is_tried_once() {
+    session(
+        |_| {},
+        |s| async move {
+            s.enable().await;
+            let starts = s.dir.path().join("starts");
+            *s.service.runtime.fake_filter.borrow_mut() =
+                Some(format!("echo start >> '{}'; exit 3", starts.display()));
+            s.audio.borrow_mut().unlinked = true;
+            let data = s.service.data();
+            assert!(s.service.rebuild(&data).await.is_err());
+            assert_eq!(std::fs::read_to_string(starts).unwrap(), "start\n");
+        },
+    );
+}
+
+#[test]
+fn the_start_lists_the_outputs_with_eq_off_and_names_what_is_wrong_with_it_on() {
+    session(
+        |_| {},
+        |s| async move {
+            s.service.start().await;
+            assert_eq!(s.service.runtime.outputs().len(), 2);
+            s.service.close().await;
+        },
+    );
+    session(
+        |dir| std::fs::write(dir.join("settings/settings.json"), SETTINGS_1_0).unwrap(),
+        |s| async move {
+            std::fs::remove_file(&s.service.runtime.stage_library).unwrap();
+            s.service.start().await;
+            assert_eq!(s.phase(), "error");
+            let error = s.service.error.borrow().clone().unwrap();
+            assert!(error.contains("Reinstall the plugin"), "{error}");
+            s.service.close().await;
+        },
+    );
+}
+
+#[test]
+fn a_1_0_volume_comes_back_at_the_start_or_with_its_device_but_not_under_a_running_filter() {
+    session(
+        |_| {},
+        |s| async move {
+            let say = s.service.runtime.events_for_tests();
+            s.owe(owed(SPEAKER, true));
+            s.service.start().await;
+            assert_eq!(s.level(0), 20000);
+            let monitor = s.service.monitor.borrow_mut().take().unwrap();
+            monitor.abort();
+
+            let headset = s.audio.borrow_mut().sinks.pop().unwrap();
+            s.owe(owed(HEADSET, true));
+            s.enable().await;
+            s.audio.borrow_mut().sinks.push(headset);
+            for volume in [45864, 20000] {
+                say("Event 'new' on card #2");
+                s.service.watch_once().await.unwrap();
+                assert_eq!(s.level(1), volume);
+                s.act("enable", json!({"enabled": false})).await;
+            }
+        },
+    );
+}
+
+/// What the test called `name` logs while it runs `scenario`: in a process of its own, as all tests share one log.
+fn log_of(name: &str, scenario: impl FnOnce()) -> Option<String> {
+    const INSIDE: &str = "DECKYEQ_TEST_LOG";
+    if std::env::var_os(INSIDE).is_some() {
+        scenario();
+        return None;
+    }
+    let run = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env(INSIDE, "1")
+        .output()
+        .unwrap();
+    let log = String::from_utf8(run.stderr).unwrap();
+    assert!(run.status.success(), "{log}");
+    Some(log)
+}
+
+#[test]
+fn the_log_names_changes_and_failures_once() {
+    let name = "service::session_tests::the_log_names_changes_and_failures_once";
+    let scenario = || {
+        session(
+            |_| {},
+            |s| async move {
+                s.enable().await;
+                s.refused("select", json!({"id": "gone"})).await;
+
+                // The panel tries again every 30 seconds.
+                let game = json!("730");
+                s.service.set_game(&game, &json!("Game")).await.unwrap();
+                s.act("own_sound", json!({"enabled": true, "appid": "730"}))
+                    .await;
+                s.act("edit", json!({"eq": bass(-2.0)})).await;
+                s.audio.borrow_mut().refuses = Refuses::Writes;
+                for _ in 0..3 {
+                    s.service.set_game(&Value::Null, &json!("")).await.unwrap();
+                }
+                s.audio.borrow_mut().refuses = Refuses::Nothing;
+
+                // Errors nobody expects, in an edit and its undoing, in Reconnect EQ and in the monitor.
+                s.audio.borrow_mut().broken = Some(("pw-dump", "KeyError"));
+                s.refused("edit", json!({"eq": bass(1.0)})).await;
+                s.audio.borrow_mut().broken = Some(("pactl", "KeyError"));
+                s.refused("refresh", json!({})).await;
+                *s.service.error.borrow_mut() = None;
+                // The same one again is known by then; the last is a hiccup.
+                for class in ["KeyError", "KeyError", "KeyError", "ToolError"] {
+                    s.audio.borrow_mut().broken = Some(("pactl", class));
+                    s.service.retry_at.set(0.0);
+                    s.service.owed.set(true);
+                    let seen = || (s.service.failures.get(), s.service.tool_errors.get());
+                    let before = seen();
+                    let this = s.service.clone();
+                    let monitor = tokio::task::spawn_local(async move { this.watch().await });
+                    s.until("failed", || seen() != before).await;
+                    monitor.abort();
+                }
+                s.audio.borrow_mut().broken = None;
+
+                let blocked = s.dir.path().join("blocked");
+                std::fs::create_dir_all(blocked.join("x")).unwrap();
+                s.service.store.borrow_mut().path = blocked;
+                for _ in 0..3 {
+                    s.service.save_draft();
+                }
+            },
+        )
+    };
+    let Some(log) = log_of(name, scenario) else {
+        return;
+    };
+    for (line, times) in [
+        ("Audio active", 1),
+        ("Action enable done", 1),
+        ("Action enable refused", 0),
+        ("Action edit done", 0),
+        ("Action select refused: ", 1),
+        ("Could not switch to the sound for game none: ", 1),
+        ("Applying the change failed: ", 1),
+        ("Restoring the previous sound failed: ", 1),
+        ("Reconnecting EQ failed: ", 1),
+        ("The DeckyEQ audio monitor failed: ", 1),
+        (DRAFT_WARNING, 1),
+    ] {
+        assert_eq!(log.matches(line).count(), times, "{line}\n{log}");
+    }
 }

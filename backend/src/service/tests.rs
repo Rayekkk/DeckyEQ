@@ -129,6 +129,11 @@ fn stale_revisions_unknown_actions_and_bad_payloads_are_refused() {
             service.set_game(&json!("12x"), &Value::Null).await.unwrap(),
             "Invalid game.",
         );
+        for none in [json!(""), json!(0), Value::Null] {
+            let answer = service.set_game(&none, &json!("")).await.unwrap();
+            assert_eq!(answer["ok"], json!(true), "{none}");
+            assert_eq!(answer["state"]["game"], Value::Null);
+        }
     });
 }
 
@@ -298,6 +303,23 @@ fn the_log_and_the_panel_never_get_a_bluetooth_address() {
         "{}",
         service.message.borrow()
     );
+    service.data.borrow_mut()["target"] = json!("alsa_output.speakers");
+    service.set_phase("off", "");
+    service.connecting();
+    assert_eq!(*service.message.borrow(), "Connecting to Speakers…");
+}
+
+#[test]
+fn an_unexpected_error_reaches_the_panel_without_its_text() {
+    let dir = Scratch::new();
+    let service = service(dir.path());
+    *service.runtime.fake.borrow_mut() = Some(Rc::new(|_: &str, _: &[String]| {
+        Err(Error::new("KeyError", "/home/deck/private"))
+    }));
+    block_on(async {
+        let error = "Unexpected error (KeyError). Details are in the Decky log.";
+        refused(&service, "enable", json!({"enabled": true}), error).await;
+    });
 }
 
 async fn ask(service: &Rc<Service>, action: &str, payload: Value) -> Value {
@@ -334,6 +356,9 @@ fn presets_are_saved_renamed_discarded_and_deleted() {
     let service = service(dir.path());
     block_on(async {
         let s = &service;
+        act(s, "edit", json!({"eq": bass(1.0)})).await;
+        act(s, "reset", json!({})).await;
+        assert_eq!(s.data()["working"], flat_eq());
         act(s, "edit", json!({"eq": bass(2.0)})).await;
         act(s, "save_as", json!({"name": "Warm"})).await;
         let id = s.data()["selected"].clone();
@@ -380,6 +405,49 @@ fn presets_are_saved_renamed_discarded_and_deleted() {
             refused(s, "delete", json!({"id": id}), deleted).await;
         }
     });
+}
+
+#[test]
+fn deleting_a_preset_leaves_the_sounds_of_others_alone() {
+    let dir = Scratch::new();
+    let service = service(dir.path());
+    block_on(async {
+        let s = &service;
+        let other = json!({"id": "more-bass"});
+        act(s, "save_as", json!({"name": "Warm"})).await;
+        let id = s.data()["selected"].clone();
+        s.set_game(&json!("730"), &json!("Game")).await.unwrap();
+        act(s, "own_sound", json!({"enabled": true, "appid": "730"})).await;
+        act(s, "select", other.clone()).await;
+        s.set_game(&Value::Null, &json!("")).await.unwrap();
+        act(s, "select", other).await;
+        s.set_game(&json!("440"), &json!("Game")).await.unwrap();
+        act(s, "own_sound", json!({"enabled": true, "appid": "440"})).await;
+        act(s, "select", json!({"id": id})).await;
+        act(s, "delete", json!({"id": id})).await;
+        let data = s.data();
+        assert_eq!(data["selected"], json!("flat"));
+        assert_eq!(data["outside"]["selected"], json!("more-bass"));
+        assert_eq!(data["games"]["730"]["selected"], json!("more-bass"));
+    });
+}
+
+#[test]
+fn a_saved_change_takes_the_slider_edits_before_it_along_in_one_write() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = Scratch::new();
+    let service = service(dir.path());
+    let writes = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = writes.clone();
+    service.store.borrow_mut().slow = Some(std::sync::Arc::new(move || {
+        count.fetch_add(1, Ordering::Relaxed);
+    }));
+    block_on(async {
+        act(&service, "edit", json!({"eq": bass(2.0)})).await;
+        act(&service, "save_as", json!({"name": "Warm"})).await;
+        sleep(DRAFT_SAVE_SECONDS + 0.5).await;
+    });
+    assert_eq!(writes.load(Ordering::Relaxed), 1);
 }
 
 #[test]
@@ -452,6 +520,11 @@ fn an_exported_preset_comes_back_and_a_bad_file_changes_nothing() {
     }
     block_on(async {
         let s = &service;
+        let path = act(s, "export", json!({})).await["path"].clone();
+        act(s, "import", json!({"path": path})).await; // Into an empty library.
+        assert_eq!(s.data()["presets"][0]["eq"], flat_eq());
+        s.data.borrow_mut()["presets"] = json!([]);
+
         act(s, "edit", json!({"eq": bass(2.0)})).await;
         act(s, "save_as", json!({"name": "Warm"})).await;
         act(s, "edit", json!({"eq": bass(3.0)})).await; // The sound as it is now, not as saved.
@@ -486,7 +559,7 @@ fn an_exported_preset_comes_back_and_a_bad_file_changes_nothing() {
         }
         let room = "This file has 4 presets; there is room for 1.";
         refused(s, "import", json!({"path": bank}), room).await;
-        more();
+        act(s, "import", json!({"path": path})).await; // Just fits.
         let full = "The preset library is full. Delete some presets first.";
         refused(s, "import", json!({"path": path}), full).await;
     });
@@ -498,6 +571,9 @@ fn without_audio_the_presets_still_work_and_eq_says_why_it_cannot() {
     let mut runtime = Runtime::new(&dir.path().join("runtime"), dir.path()).unwrap();
     runtime.supported = false;
     runtime.reason = Some("No audio tools.".into());
+    *runtime.fake.borrow_mut() = Some(Rc::new(|tool: &str, _: &[String]| {
+        panic!("{tool} must not run")
+    }));
     let service = Service::new(
         Store::new(&dir.path().join("settings")).unwrap(),
         Rc::new(runtime),
@@ -507,6 +583,9 @@ fn without_audio_the_presets_still_work_and_eq_says_why_it_cannot() {
     .unwrap();
     block_on(async {
         service.start().await;
+        assert_eq!(*service.phase.borrow(), "unavailable");
+        service.owed.set(true); // A short wait.
+        service.watch_once().await.unwrap();
         assert_eq!(*service.phase.borrow(), "unavailable");
         act(&service, "edit", json!({"eq": bass(2.0)})).await;
         act(&service, "save_as", json!({"name": "Warm"})).await;
