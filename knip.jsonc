@@ -1,0 +1,6 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // deliberate: DeckyKit-RS's shared rollup config loads the JSON plugin by name
+  // (src/types.ts imports deckyeq/limits.json)
+  "ignoreDependencies": ["@rollup/plugin-json"]
+}
