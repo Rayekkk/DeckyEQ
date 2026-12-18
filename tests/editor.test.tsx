@@ -3,7 +3,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { GamepadButton } from "../preview/decky-ui";
-import { CurveGraph, graphLayout, padChange } from "../src/editor";
+import { curveLayout } from "@rayek/deckykit/frontend/curve";
+import { CurveGraph, padChange } from "../src/editor";
 import { peakGain, response } from "../src/headroom";
 import { flatPair, withPairGain } from "../src/pairs";
 import { Band, EQ, flatEQ, limits } from "../src/types";
@@ -51,7 +52,7 @@ function graph({ eq = flatEQ(), five = false, disabled = false, fullscreen = fal
   return { edit, select, root, press, last, container, hits };
 }
 // The QAM graph's axes, worked out independently of the editor: log frequency, gain upwards.
-const L = graphLayout(false);
+const L = curveLayout(false);
 const x = (hz: number) => L.left + Math.log(hz / 20) / Math.log(1000) * (L.width - L.left - L.right);
 const y = (gain: number) => L.top + (15 - gain) / 30 * (L.bottom - L.top);
 const withGain = (i: number, gain: number) => { const eq = flatEQ(); eq.bands[i] = { ...eq.bands[i], gain }; return eq; };
@@ -254,7 +255,7 @@ it("reads the band in the QAM at the panel's small text size, 12 px on its 263 p
   expect(Number(container.querySelector("svg text")!.getAttribute("font-size"))).toBe(11);  // The axes stay as they were.
   cleanup();
   graph({ eq, selected: 9, fullscreen: true });
-  expect(Number(screen.getByText(/^Band 10 · /).getAttribute("font-size"))).toBe(graphLayout(true).font);
+  expect(Number(screen.getByText(/^Band 10 · /).getAttribute("font-size"))).toBe(curveLayout(true).font);
 });
 
 it("shows a band far from its usual frequency where it plays, and edits its gain there", () => {

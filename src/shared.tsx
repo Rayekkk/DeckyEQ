@@ -9,7 +9,7 @@ import { Controller } from "./controller";
 import { colors } from "@rayek/deckykit/frontend/ui";
 import { Band, EQ, limits, Preset, Snapshot } from "./types";
 
-/** DeckyEQ keeps its own green accent (owner, 2026-10-29); every other color is the shared palette. */
+/** DeckyEQ keeps its own green accent; every other color is the shared palette. */
 export const ACCENT = "#73e3c0";
 export const POLL_MS = 1800;  // Status refresh while the panel is visible.
 export const phases: Record<string, string> = { active: "Live", standby: "Standby", off: "EQ off", bypassed: "Bypassed",
@@ -75,8 +75,6 @@ export type Redraw = Toggle | (() => void);
 /** What every page needs from the panel: the confirmed state and how to change it. */
 export interface Page {
   controller: Controller; snapshot: Snapshot; preset: Preset; locked: boolean; run: Run;
-  /** Shows a failure where the user can see it while a dialog hides the QAM. */
-  notify(text: string): void;
   change(patch: Partial<EQ>): void;
   bandChange(index: number, patch: Partial<Band>): void;
   /** Asks first (UI.md §6): `ok` repeats the verb; `toggle` is redrawn when the dialog is cancelled. */

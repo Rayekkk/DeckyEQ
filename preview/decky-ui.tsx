@@ -74,12 +74,11 @@ export const DialogBody = ({ children, style }: any) => <div style={style}>{chil
 export const DialogFooter = ({ children, style }: any) => <div style={style}>{children}</div>;
 export const ModalRoot = ({ children, className }: any) => <div className={`preview-fullmodal ${className ?? ""}`} role="dialog">{children}</div>;
 /** Like Steam's: B (Escape here) closes it as Cancel does. */
-export const ConfirmModal = ({ strTitle, strDescription, strOKButtonText, strCancelButtonText, strMiddleButtonText,
-  onOK, onCancel, onMiddleButton, closeModal, bOKDisabled, children }: any) =>
+export const ConfirmModal = ({ strTitle, strDescription, strOKButtonText, strCancelButtonText,
+  onOK, onCancel, closeModal, bOKDisabled, children }: any) =>
   <div className="preview-modal" role="dialog" aria-label={strTitle}
     onKeyDown={event => { if (event.key === "Escape") { onCancel?.(); closeModal?.(); } }}><h2>{strTitle}</h2>{strDescription && <p>{strDescription}</p>}{children}
     <button disabled={bOKDisabled} onClick={() => { onOK?.(); closeModal?.(); }}>{strOKButtonText}</button>
-    {strMiddleButtonText && <button onClick={() => { onMiddleButton?.(); closeModal?.(); }}>{strMiddleButtonText}</button>}
     <button onClick={() => { onCancel?.(); closeModal?.(); }}>{strCancelButtonText}</button></div>;
 /** Like Steam's: draws `fallback` in place of content that threw. */
 export class ErrorBoundary extends Component<{ children?: ReactNode; fallback?(error: Error): ReactNode }, { error?: Error }> {

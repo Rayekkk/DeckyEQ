@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
-export type FilterType = "peaking" | "lowshelf" | "highshelf";
+type FilterType = "peaking" | "lowshelf" | "highshelf";
 export interface Band { frequency: number; gain: number; q: number; type: FilterType }
 export interface EQ {
   bands: Band[]; bass: number; treble: number; preamp: number;
@@ -50,9 +50,8 @@ import limits from "../deckyeq/limits.json";
 
 /** Shared with the backend, which validates against the same file. */
 export { limits };
-export const frequencies = limits.frequencies;
 export const flatEQ = (): EQ => ({
-  bands: frequencies.map(frequency => ({ frequency, gain: 0, q: limits.flat_q, type: "peaking" })),
+  bands: limits.frequencies.map(frequency => ({ frequency, gain: 0, q: limits.flat_q, type: "peaking" })),
   bass: 0, treble: 0, preamp: 0, auto_headroom: true, width: 1, limiter: true,
 });
 /** Field-wise comparison, independent of key order (presets may come from other tools). */

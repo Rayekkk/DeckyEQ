@@ -297,7 +297,7 @@ export function App({ controller, files, updates, visible = true, toast }: {
     }} />, { fnOnClose }));
   };
   const page: Page = {
-    controller, snapshot, preset, locked, confirm, run, notify, resets, five, named,
+    controller, snapshot, preset, locked, confirm, run, resets, five, named,
     change: patch => controller.edit({ ...cloneEQ(state.working), ...patch }),
     bandChange: (index, patch) => controller.edit(withBand(state.working, index, patch)),
     select: (id, redraw = () => reset("preset")) => {

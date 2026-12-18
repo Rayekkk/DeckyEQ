@@ -12,7 +12,7 @@ const text = (error: unknown) => {
     ? pythonTraceback.trim().split("\n").pop()!.replace(/^[\w.]+: /, "") : "");
 };
 /** A path relative to the home folder when it is inside it (the toast has little room); otherwise as it is. */
-export const fromHome = (path: string, home: string) => {
+const fromHome = (path: string, home: string) => {
   const base = home.replace(/\/+$/, "");
   return base && path.startsWith(`${base}/`) ? path.slice(base.length + 1) : path;
 };

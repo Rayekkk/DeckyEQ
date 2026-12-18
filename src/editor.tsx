@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 import { GamepadButton } from "@decky/ui";
-import { CurveAxes, CurveGraph as Graph, curveLayout, CurveLayout } from "@rayek/deckykit/frontend/curve";
+import { CurveAxes, CurveGraph as Graph, CurveLayout } from "@rayek/deckykit/frontend/curve";
 import { response } from "./headroom";
 import { bandHz, dead, flatPair, level, pairs, shown, withBand, withPairGain } from "./pairs";
 import { ACCENT } from "./shared";
@@ -20,7 +20,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 const qMax = (type: Band["type"]) => type === "peaking" ? limits.q[1] : limits.shelf_q_max;
 
 /** A gain moved by ↑↓ or set flat by X; undefined for any other button. */
-export const padGain = (gain: number, button: number) => button === GamepadButton.DIR_UP ? clamp(gain + 0.5, gMin, gMax)
+const padGain = (gain: number, button: number) => button === GamepadButton.DIR_UP ? clamp(gain + 0.5, gMin, gMax)
   : button === GamepadButton.DIR_DOWN ? clamp(gain - 0.5, gMin, gMax) : button === GamepadButton.SECONDARY ? 0 : undefined;
 
 /** One band changed by a gamepad button while editing; undefined when the button does not change a band.
@@ -41,11 +41,6 @@ export function padChange(band: Band, button: number): Partial<Band> | undefined
 
 /** The size of the line that reads the band: in the QAM 12 px, the panel's small text, on its 263 px graph. */
 const readingSize = (L: CurveLayout, fullscreen: boolean) => fullscreen ? L.font : 12 * 300 / 263;
-/** viewBox geometry (curve.tsx's defaults: 300×180 in the QAM, text at 16 px in full screen, like Companion's fan curve). */
-export const graphLayout = (fullscreen: boolean, width = 800, height = 300) => {
-  const L = curveLayout(fullscreen, { width, height });
-  return { ...L, reading: readingSize(L, fullscreen) };
-};
 
 /** The curve with one handle per band (or pair with five sliders): drag a dot up or down, or press A and use the gamepad. */
 export function CurveGraph({ eq, five, disabled, fullscreen = false, selected, select, edit }: {
