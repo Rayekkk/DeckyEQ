@@ -377,9 +377,8 @@ lower level before the filters, a higher one only after they are read back; turn
 in or out of the playback path is therefore inaudible apart from its 3 ms delay.
 The volume of the Legion Go 2 speakers is set in hardware after the digital signal,
 so a boost that crosses full scale would clip at any volume; the limiter turns such
-peaks down smoothly instead. On the device, with a -1 dBFS test ceiling, a +9 dB
-boosted 70 Hz tone stayed at -1.00 dBFS with 0.01% THD, where the unlimited
-signal reached +6.9 dBFS. The
+peaks down smoothly instead. On the device, a +9 dB boosted 70 Hz tone stayed under
+the -1 dBFS ceiling with 0.01% THD, where the unlimited signal reached +6.9 dBFS. The
 filter graph is therefore stereo: every filter runs once per channel (`band0_l`,
 `band0_r`, ...), sharing the same values. Presets and settings store `width` and
 `limiter` only when they differ from 100% and on, so DeckyEQ 1.0 still reads
