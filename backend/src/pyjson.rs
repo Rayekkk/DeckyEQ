@@ -398,8 +398,11 @@ impl Parser<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use proptest::prelude::*;
     use serde_json::json;
+
+    use super::*;
+    use crate::tests::{any_json, cut, generated};
 
     fn error(text: &str) -> String {
         loads(text).unwrap_err().text()
@@ -445,5 +448,54 @@ mod tests {
             error("\n\"żó\n"),
             "Invalid control character at: line 2 column 4 (char 4)"
         );
+    }
+
+    proptest! {
+        #![proptest_config(generated())]
+
+        #[test]
+        fn any_text_is_read_or_refused(text in any::<String>()) {
+            let _ = loads(&text);
+        }
+
+        #[test]
+        fn json_like_text_is_read_or_refused(
+            text in "([\\[\\]{}\":,0-9eE.+\\- \n\\\\żó🎧]|\\\\u|\\\\ud83d|\\\\udfa7|null|true|NaN|-?Infinity){0,24}",
+        ) {
+            let _ = loads(&text);
+            let _ = loads(&format!("\"{text}\""));
+        }
+
+        #[test]
+        fn written_values_read_back(value in any_json()) {
+            let plain = dk::json::dumps(&value, None);
+            let escaped = plain.chars().fold(String::new(), |text, c| match c.is_ascii() {
+                true => text + &c.to_string(),
+                false => c.encode_utf16(&mut [0; 2]).iter().fold(text, |t, u| format!("{t}\\u{u:04x}")),
+            });
+            for text in [plain, escaped, dk::json::dumps(&value, Some(2))] {
+                prop_assert_eq!(loads(&text).unwrap(), value.clone(), "{}", text);
+            }
+        }
+
+        #[test]
+        fn a_cut_file_is_refused(value in any_json(), at in any::<prop::sample::Index>()) {
+            let text = json!([value]).to_string();
+            prop_assert!(matches!(loads(cut(&text, &at)), Err(Fail::Decode(_))));
+        }
+
+        #[test]
+        fn nesting_is_read_to_the_limit_and_refused_past_it(
+            lists in prop::collection::vec(any::<bool>(), 1..3 * MAX_DEPTH),
+        ) {
+            let open: String = lists.iter().map(|l| if *l { "[" } else { "{\"a\":" }).collect();
+            let close: String = lists.iter().rev().map(|l| if *l { "]" } else { "}" }).collect();
+            let read = loads(&format!("{open}1{close}"));
+            if lists.len() <= MAX_DEPTH {
+                prop_assert!(read.is_ok());
+            } else {
+                prop_assert_eq!(read, Err(Fail::TooDeep));
+            }
+        }
     }
 }

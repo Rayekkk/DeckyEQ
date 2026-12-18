@@ -2,7 +2,10 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 //
 // Ported from DeckyEQ 1.x tests/test_model_storage.py (GraphTests) and tests/test_parity.py.
+use proptest::prelude::*;
+
 use super::*;
+use crate::tests::{any_json, generated};
 
 #[test]
 fn the_headroom_parity_vectors_match_bit_for_bit() {
@@ -127,4 +130,57 @@ fn the_limiter_keeps_moderate_boosts_loud() {
     eq["bass"] = json!(9);
     let excess = peak_gain(&eq) - limit("limiter_allowance");
     assert!((headroom(&eq).0 + excess).abs() < 1e-4);
+}
+
+fn finite() -> impl Strategy<Value = f64> {
+    any::<f64>().prop_filter("finite", |f| f.is_finite())
+}
+
+fn node(props: Value) -> Value {
+    json!({"info": {"params": {"Props": props}}})
+}
+
+proptest! {
+    #![proptest_config(generated())]
+
+    #[test]
+    fn any_node_is_read_without_a_panic(junk in any_json(), more in any_json()) {
+        for value in [
+            junk.clone(),
+            json!({"info": junk}),
+            json!({"info": {"params": junk}}),
+            node(junk.clone()),
+            node(json!([junk, {"params": more}])),
+        ] {
+            prop_assert!(read_controls(&value).iter().all(|(_, v)| v.is_finite()));
+        }
+    }
+
+    #[test]
+    fn written_controls_read_back(values in prop::collection::btree_map(any::<String>(), finite(), 0..8)) {
+        let values: Controls = values.into_iter().collect();
+        let payload = crate::pyjson::loads(&control_payload(&values)).unwrap();
+        prop_assert_eq!(read_controls(&node(json!([payload]))), values);
+    }
+
+    #[test]
+    fn a_bad_entry_does_not_hide_the_good_controls(
+        levels in prop::collection::vec(finite(), 4),
+        junk in any_json(),
+        bad_key in any_json().prop_filter("not a name", |k| !k.is_string()),
+        bad_value in any_json().prop_filter("not a number", |v| !v.is_number()),
+    ) {
+        let l = &levels;
+        let props = json!([
+            junk,
+            {"params": ["a:Gain", l[0], bad_key, 1.0, "bad", bad_value, "b:Gain", l[1]]},
+            {"params": ["odd"]},
+            {"params": junk},
+            {"params": {"c:Gain": l[2], "bad": bad_value, "d:Gain": l[3]}},
+        ]);
+        let read = read_controls(&node(props));
+        let good = ["a:Gain", "b:Gain", "c:Gain", "d:Gain"].map(|k| get(&read, k));
+        prop_assert_eq!(good.to_vec(), levels.iter().copied().map(Some).collect::<Vec<_>>());
+        prop_assert_eq!(get(&read, "bad"), None);
+    }
 }

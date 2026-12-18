@@ -2,7 +2,11 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 //
 // Ported from DeckyEQ 1.x tests/test_model_storage.py and tests/test_preset_v2.py; tests/diff compares the rest with 1.2.0.
+use proptest::prelude::*;
+use proptest::sample::Index;
+
 use super::*;
+use crate::tests::{any_json, cut, generated};
 
 fn assert_eq_error<T: std::fmt::Debug>(result: Result<T, Error>, text: &str) {
     let e = result.expect_err("an EQError");
@@ -260,4 +264,248 @@ fn a_shelf_q_is_capped_where_it_would_resonate() {
     let eq = validate_eq(Some(&eq), false).unwrap();
     assert_eq!(eq["bands"][0]["q"], json!(limit("shelf_q_max")));
     assert_eq!(eq["bands"][1]["q"], json!(5.0));
+}
+
+/// A number in the range, often one of its ends, written as a float or a whole number.
+fn within(low: f64, high: f64) -> impl Strategy<Value = Value> {
+    prop_oneof![
+        Just(json!(low)),
+        Just(json!(high)),
+        (low..=high).prop_map(|v| json!(v)),
+        (low.ceil() as i64..=high as i64).prop_map(|v| json!(v)),
+    ]
+}
+
+/// An EQ as a file of version 1 (`legacy`) or 2 holds it.
+fn an_eq(legacy: bool) -> impl Strategy<Value = Value> {
+    let hz = if legacy {
+        within(20.0, 20_000.0)
+    } else {
+        within(0.0, 48_000.0)
+    };
+    let kind = prop::sample::select(FILTER_TYPES.to_vec());
+    let band =
+        (hz, within(-12.0, 12.0), within(0.2, 5.0), kind).prop_map(move |(hz, gain, q, kind)| {
+            let mut band = json!({"frequency": hz, "gain": gain, "q": q});
+            if !legacy {
+                band["type"] = json!(kind);
+            }
+            band
+        });
+    (
+        prop::collection::vec(band, 10),
+        within(-9.0, 9.0),
+        within(-9.0, 9.0),
+        within(-36.0, if legacy { 0.0 } else { 12.0 }),
+        any::<[bool; 2]>(),
+        prop::option::of(within(0.0, 2.0)),
+    )
+        .prop_map(|(bands, bass, treble, preamp, [headroom, limiter], width)| {
+            let mut eq = json!({"bands": bands, "bass": bass, "treble": treble, "preamp": preamp,
+                                "auto_headroom": headroom});
+            if let Some(width) = width {
+                eq["width"] = width;
+                eq["limiter"] = json!(limiter);
+            }
+            eq
+        })
+}
+
+/// A name the panel accepts, in any script.
+fn a_name() -> impl Strategy<Value = String> {
+    prop_oneof![
+        "[a-zA-Ząćęłńóśźż /.\"\\\\]{1,64}",
+        "[ぁ-ん一-龠🎧🔊]{1,64}",
+        "\\PC{1,64}"
+    ]
+    .prop_filter_map("a name that shows", |text| {
+        name(Some(&json!(text)), false).ok()
+    })
+}
+
+/// A preset file of either version, and the names in it.
+fn a_file() -> impl Strategy<Value = (Value, Vec<String>)> {
+    any::<bool>().prop_flat_map(|legacy| {
+        let preset = (a_name(), an_eq(legacy));
+        (prop::collection::vec(preset, 1..4), any::<bool>()).prop_map(move |(presets, bank)| {
+            let version = if legacy { 1 } else { 2 };
+            let names: Vec<String> = presets.iter().map(|(name, _)| name.clone()).collect();
+            let presets: Vec<Value> = presets
+                .iter()
+                .map(|(name, eq)| json!({"name": name, "eq": eq}))
+                .collect();
+            match bank {
+                true => (
+                    json!({"format": "deckyeq-bank", "version": version, "presets": presets}),
+                    names,
+                ),
+                false => (
+                    json!({"format": "deckyeq-preset", "version": version, "preset": presets[0]}),
+                    names[..1].to_vec(),
+                ),
+            }
+        })
+    })
+}
+
+/// Settings of version 1 or 2, sometimes with a game's sound active.
+fn settings() -> impl Strategy<Value = Value> {
+    any::<bool>().prop_flat_map(|legacy| {
+        let presets = prop::collection::btree_map("[0-9a-f]{32}", (a_name(), an_eq(legacy)), 0..4);
+        let games = prop::collection::btree_map("[0-9]{1,20}", (a_name(), an_eq(legacy)), 0..3);
+        let rest = (any::<[bool; 2]>(), "\\PC{0,64}", within(0.0, 12.0));
+        (an_eq(legacy), presets, games, rest, any::<Index>(), any::<bool>()).prop_map(
+            move |(working, presets, games, ([enabled, speakers], target, boost), pick, in_game)| {
+                let ids: Vec<&str> =
+                    FACTORY_IDS.into_iter().chain(presets.keys().map(String::as_str)).collect();
+                let selected = ids[pick.index(ids.len())];
+                let saved: Vec<Value> = presets
+                    .iter()
+                    .map(|(id, (name, eq))| json!({"id": id, "name": name, "eq": eq}))
+                    .collect();
+                let sounds: Map<String, Value> = games
+                    .iter()
+                    .map(|(id, (name, eq))| {
+                        (id.clone(), json!({"name": name, "selected": selected, "working": eq}))
+                    })
+                    .collect();
+                let mut state = json!({"version": if legacy { 1 } else { 2 }, "enabled": enabled, "target": target,
+                                       "speakers_only": speakers, "boost": boost, "selected": selected,
+                                       "working": working, "presets": saved, "scope": "", "games": sounds,
+                                       "outside": null});
+                if let Some(game) = games.keys().next().filter(|_| in_game) {
+                    switch_scope(&mut state, game);
+                }
+                state
+            },
+        )
+    })
+}
+
+/// Replaces one value, as deep as `path` leads.
+fn spoil(value: &mut Value, path: &[Index], junk: Value) {
+    let Some((step, rest)) = path.split_first() else {
+        *value = junk;
+        return;
+    };
+    let child = match value {
+        Value::Object(map) if !map.is_empty() => {
+            let at = step.index(map.len());
+            map.values_mut().nth(at)
+        }
+        Value::Array(list) if !list.is_empty() => Some(step.get_mut(list)),
+        _ => None,
+    };
+    match child {
+        Some(child) => spoil(child, rest, junk),
+        None => *value = junk,
+    }
+}
+
+/// Where and with what [`spoil`] damages a file.
+fn damage() -> impl Strategy<Value = (Vec<Index>, Value)> {
+    (prop::collection::vec(any::<Index>(), 1..6), any_json())
+}
+
+/// Presets or the plugin's own refusal; nothing out of range gets through.
+fn read_or_refused(text: &str) {
+    match decode_import(text) {
+        Ok(presets) => {
+            assert!((1..=MAX_PRESETS).contains(&presets.len()));
+            for (title, eq) in presets {
+                assert_eq!(name(Some(&json!(title)), false).unwrap(), title);
+                assert_eq!(validate_eq(Some(&eq), false).unwrap(), eq);
+            }
+        }
+        Err(e) => assert!(is_eq(&e), "{e}"),
+    }
+}
+
+/// Settings in the current format or the plugin's own refusal.
+fn valid_or_refused(value: &Value) {
+    match validate_state(value) {
+        Ok(state) => assert_eq!(validate_state(&state).unwrap(), state),
+        Err(e) => assert!(is_eq(&e), "{e}"),
+    }
+}
+
+proptest! {
+    #![proptest_config(generated())]
+
+    #[test]
+    fn any_text_imports_or_is_refused(text in any::<String>(), junk in any_json()) {
+        read_or_refused(&text);
+        read_or_refused(&junk.to_string());
+        for (format, key) in [("deckyeq-preset", "preset"), ("deckyeq-bank", "presets")] {
+            read_or_refused(&json!({"format": format, "version": 2, key: junk}).to_string());
+        }
+    }
+
+    #[test]
+    fn a_damaged_preset_file_imports_or_is_refused(
+        (mut file, _) in a_file(),
+        (path, junk) in damage(),
+        at in any::<Index>(),
+    ) {
+        let text = file.to_string();
+        let e = decode_import(cut(&text, &at)).unwrap_err();
+        prop_assert!(e.message().starts_with("Invalid preset JSON: "), "{}", e);
+        spoil(&mut file, &path, junk);
+        read_or_refused(&file.to_string());
+    }
+
+    #[test]
+    fn imported_presets_export_and_import_the_same((file, names) in a_file()) {
+        let presets = decode_import(&file.to_string()).unwrap();
+        prop_assert_eq!(presets.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>(), names);
+        let mut state = initial_state();
+        state["presets"] = presets.iter().map(|(name, eq)| json!({"name": name, "eq": eq})).collect();
+        let text = dk::json::dumps(&export_document(&state, true).unwrap(), Some(2));
+        prop_assert_eq!(decode_import(&format!("\u{feff}{text}")).unwrap(), presets);
+    }
+
+    #[test]
+    fn a_bank_with_one_bad_preset_is_refused_whole(
+        good in prop::collection::vec((a_name(), an_eq(false)), 1..4),
+        junk in any_json(),
+        at in any::<Index>(),
+    ) {
+        // as in 1.x: the user hears about the bad preset instead of missing it later
+        let mut presets: Vec<Value> =
+            good.iter().map(|(name, eq)| json!({"name": name, "eq": eq})).collect();
+        presets.insert(at.index(presets.len() + 1), junk);
+        let file = json!({"format": "deckyeq-bank", "version": 2, "presets": presets});
+        prop_assert!(is_eq(&decode_import(&file.to_string()).unwrap_err()));
+    }
+
+    #[test]
+    fn a_new_name_is_kept_or_refused(text in any::<String>()) {
+        match name(Some(&json!(text)), false) {
+            Ok(kept) => {
+                prop_assert_eq!(&kept, py::strip(&text));
+                prop_assert!((1..=name_length()).contains(&kept.chars().count()));
+                prop_assert!(!kept.chars().any(char::is_control));
+            }
+            Err(e) => prop_assert!(is_eq(&e)),
+        }
+    }
+
+    #[test]
+    fn saved_settings_load_the_same(saved in settings()) {
+        let state = validate_state(&saved).unwrap();
+        for key in ["enabled", "speakers_only", "target", "selected", "scope"] {
+            prop_assert_eq!(&state[key], &saved[key]);
+        }
+        let text = dk::json::dumps(&portable_state(&state), Some(2));
+        // not dk::json::parse, which the store uses: it can read a 16-digit float one last bit off
+        let loaded = pyjson::loads(&text).unwrap();
+        prop_assert_eq!(validate_state(&loaded).unwrap(), state);
+    }
+
+    #[test]
+    fn damaged_settings_load_or_are_refused(mut saved in settings(), (path, junk) in damage()) {
+        valid_or_refused(&junk);
+        spoil(&mut saved, &path, junk);
+        valid_or_refused(&saved);
+    }
 }

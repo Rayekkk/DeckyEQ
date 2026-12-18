@@ -3,8 +3,11 @@
 //
 // The ordering that keeps the volume safe, and parsers of tool output; tests/diff replays whole sessions against 1.2.0
 // with fake PipeWire tools.
+use proptest::prelude::*;
+
 use super::*;
 use crate::py::Scratch;
+use crate::tests::{any_json, generated};
 
 fn runtime(dir: &Path) -> Runtime {
     let mut runtime = Runtime::new(&dir.join("runtime"), dir).unwrap();
@@ -442,4 +445,72 @@ fn a_suspended_filter_takes_the_settings_and_is_checked_once_audio_flows() {
     block_on(runtime.write(&expected, false)).unwrap();
     assert_eq!(writes.borrow().len(), 1);
     assert!(runtime.st.borrow().verified_at.is_finite());
+}
+
+/// A sink as pactl lists it, and what the panel gets.
+fn sink() -> impl Strategy<Value = (Value, Value)> {
+    let name = ("(alsa_output|bluez_output|bluez_sink)", any::<String>());
+    let port = prop_oneof![Just("analog-output-speaker".to_owned()), "\\PC{0,12}"];
+    (name, any::<String>(), port, any::<bool>()).prop_map(|((kind, rest), text, port, nested)| {
+        let name = format!("{kind}.{rest}");
+        let active = if nested {
+            json!({"name": port})
+        } else {
+            json!(port)
+        };
+        let shown = if text.is_empty() { &name } else { &text };
+        let speaker = kind == "alsa_output" && port.to_lowercase().contains("speaker");
+        (
+            json!({"index": 1, "name": name, "description": text, "active_port": active}),
+            json!({"name": name, "description": shown, "port": port, "speaker": speaker}),
+        )
+    })
+}
+
+/// An entry pactl should never print: any value, or a real output's name with fields of any type.
+fn odd_sink() -> impl Strategy<Value = Value> {
+    let fields = || (any_json(), any_json(), any_json());
+    prop_oneof![
+        any_json(),
+        fields().prop_map(
+            |(name, text, port)| json!({"name": name, "description": text, "active_port": port})
+        ),
+        fields().prop_map(
+            |(name, text, port)| json!({"name": "alsa_output.odd", "description": text,
+                                                    "active_port": {"name": port, "x": name}})
+        ),
+    ]
+}
+
+proptest! {
+    #![proptest_config(generated())]
+
+    #[test]
+    fn any_output_list_is_read_or_refused(list in any_json()) {
+        match normalize_sinks(&list) {
+            Ok(_) => prop_assert!(list.is_array()),
+            Err(e) => prop_assert_eq!(e.message(), "Invalid audio output list."),
+        }
+    }
+
+    #[test]
+    fn an_odd_output_does_not_hide_the_good_ones(
+        before in prop::collection::vec(sink(), 0..4),
+        odd in odd_sink(),
+        after in prop::collection::vec(sink(), 0..4),
+    ) {
+        let (before, shown_before): (Vec<_>, Vec<_>) = before.into_iter().unzip();
+        let (after, shown_after): (Vec<_>, Vec<_>) = after.into_iter().unzip();
+        let shown_odd = normalize_sinks(&json!([odd])).unwrap();
+        let text = dk::json::dumps(&Value::Array([before, vec![odd], after].concat()), None);
+        let read = normalize_sinks(&pyjson::loads(&text).unwrap()).unwrap();
+        prop_assert_eq!(read, [shown_before, shown_odd, shown_after].concat());
+    }
+}
+
+#[test]
+fn an_output_list_past_the_limit_is_refused() {
+    let list = |n: usize| Value::Array(vec![json!({"name": "alsa_output.a"}); n]);
+    assert_eq!(normalize_sinks(&list(512)).unwrap().len(), 512);
+    assert!(normalize_sinks(&list(513)).is_err());
 }
