@@ -35,7 +35,7 @@ jobs:
       - name: Compile the stage
         run: python scripts/build_native.py ${{ matrix.cpu }}
       - name: Check the export
-        run: nm -D --defined-only ${{ matrix.library }} | grep -q ' ladspa_descriptor$'
+        run: grep -q ' ladspa_descriptor$' <(nm -D --defined-only ${{ matrix.library }})
       - name: Run the stage's tests
         env:
           DECKYEQ_REQUIRE_NATIVE: '1'
