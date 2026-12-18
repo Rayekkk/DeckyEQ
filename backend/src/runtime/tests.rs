@@ -129,6 +129,44 @@ fn a_readback_that_disagrees_fails_without_raising_the_level() {
 }
 
 #[test]
+fn a_readback_from_another_node_confirms_nothing() {
+    let dir = py::Scratch::new();
+    let runtime = runtime(dir.path());
+    let (node, _) = fake_node(&runtime, &neutral());
+    let fake = runtime.fake.borrow().clone().unwrap();
+    *runtime.fake.borrow_mut() = Some(Rc::new(move |tool: &str, args: &[String]| {
+        if tool == "pw-cli" {
+            node.borrow_mut()["info"]["props"]["object.serial"] = json!(8); // The id was given out again.
+        }
+        fake(tool, args)
+    }));
+    let mut eq = flat_eq();
+    eq["bass"] = json!(9);
+    let expected = controls(&eq, 0.0).unwrap();
+    assert!(block_on(runtime.write(&expected, false)).is_err());
+}
+
+#[test]
+fn only_our_filter_in_front_of_its_own_output_counts_as_linked() {
+    let dir = py::Scratch::new();
+    let runtime = runtime(dir.path());
+    runtime.st.borrow_mut().target = Some("alsa_output.speakers".into());
+    let linked = |from: &str, owner: &str, to: &str| {
+        runtime.linked(&json!([
+            {"id": 1, "type": "PipeWire:Interface:Node",
+             "info": {"props": {"node.name": from, "deckyeq.owner": owner}}},
+            {"id": 2, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": to}}},
+            {"id": 3, "type": "PipeWire:Interface:Link", "info": {"output-node-id": 1, "input-node-id": 2}},
+        ]))
+    };
+    let (us, speakers) = (runtime.owner.as_str(), "alsa_output.speakers");
+    assert!(linked(PLAYBACK_NAME, us, speakers));
+    assert!(!linked(PLAYBACK_NAME, us, "alsa_output.hdmi"));
+    assert!(!linked(PLAYBACK_NAME, "another copy", speakers));
+    assert!(!linked("a game", "", speakers));
+}
+
+#[test]
 fn outputs_are_real_sinks_only() {
     let sinks = json!([
         {"name": "alsa_output.pci.analog-stereo", "description": "Speakers", "active_port": "analog-output-speaker"},
@@ -157,6 +195,8 @@ fn sink_levels_follow_the_channel_map() {
     for bad in [
         json!({"mute": 0, "volume": {}}),
         json!({"mute": true, "channel_map": "a,a", "volume": {"a": {"value": 1}}}),
+        json!({"mute": true, "channel_map": "a,a", "volume": {"a": {"value": 1}, "b": {"value": 1}}}),
+        json!({"mute": true, "channel_map": "a,b", "volume": {"a": {"value": 1}, "c": {"value": 1}}}),
         json!({"mute": true, "volume": {"a": {"value": 700000}}}),
         json!({"mute": true, "volume": {"a": {"value": 1.0}}}),
     ] {
@@ -184,6 +224,9 @@ fn events_and_registry_misses_are_recognised() {
     ));
     assert!(!registry_miss(
         "remote 0: error id:3 seq:12 res:-2 (No such file or directory): no global 61 x"
+    ));
+    assert!(!registry_miss(
+        "remote 0: error id:3 seq:12 res:-2 (No such file or directory): no global "
     ));
     assert!(!registry_miss(
         "remote 0: error id:3 seq:12 res:-22 (Invalid argument): no global 61"
@@ -234,6 +277,13 @@ fn broken_answers_from_the_audio_tools_are_named_as_such() {
     assert_eq!(e.name(), "EQError", "{e}");
 }
 
+#[test]
+fn an_answer_may_be_as_long_as_its_limit() {
+    let read = |limit| block_on(bounded(&mut &b"abcd"[..], limit));
+    assert_eq!(read(4).unwrap(), b"abcd");
+    assert!(read(3).is_err());
+}
+
 /// With real processes: the tools are shell scripts.
 #[cfg(unix)]
 mod processes {
@@ -268,6 +318,122 @@ mod processes {
                 .unwrap(),
             future,
         )
+    }
+
+    /// A process in the filter's place.
+    fn filter() -> Rc<Filter> {
+        let child = Command::new("sleep")
+            .arg("60")
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        Rc::new(Filter {
+            pid: child.id().unwrap() as i32,
+            child: RefCell::new(child),
+            reader: tokio::task::spawn_local(async {}),
+        })
+    }
+
+    #[test]
+    fn the_home_folder_is_hidden_whatever_the_environment_calls_home() {
+        if std::env::var("HOME").as_deref() != Ok("/elsewhere") {
+            let name = "runtime::tests::processes::the_home_folder_is_hidden_whatever_the_environment_calls_home";
+            let again = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", name])
+                .env("HOME", "/elsewhere")
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&again.stdout);
+            assert!(text.contains("1 passed"), "{text}");
+            return;
+        }
+        let env = dk::process::session_env(&[]);
+        let home = env[std::ffi::OsStr::new("HOME")].to_string_lossy();
+        assert_eq!(private(&format!("{home}/stage.so")), "~/stage.so");
+    }
+
+    #[test]
+    fn a_session_that_comes_up_after_the_plugin_is_found() {
+        let dir = Scratch::new();
+        let runtime = with_tool(dir.path(), "pactl", "echo \"$SEEN\"");
+        let run = |env: &[(&str, &str)]| {
+            *runtime.env.borrow_mut() = env.iter().map(|(k, v)| (k.into(), v.into())).collect();
+            block_on(runtime.run("pactl", &[])).unwrap()
+        };
+        assert_eq!(run(&[("SEEN", "before")]), "\n", "looked up again");
+        let found = [("SEEN", "before"), ("XDG_RUNTIME_DIR", "/run/user/1")];
+        assert_eq!(run(&found), "before\n", "kept");
+    }
+
+    /// A filter playing flat, just read back, and the tools called since.
+    fn playing(dir: &Path) -> (Runtime, Rc<RefCell<Vec<String>>>) {
+        let runtime = runtime(dir);
+        fake_node(&runtime, &neutral());
+        let fake = runtime.fake.borrow().clone().unwrap();
+        let calls = Rc::new(RefCell::new(vec![]));
+        let log = calls.clone();
+        *runtime.fake.borrow_mut() = Some(Rc::new(move |tool: &str, args: &[String]| {
+            log.borrow_mut().push(tool.to_owned());
+            fake(tool, args)
+        }));
+        *runtime.process.borrow_mut() = Some(filter());
+        {
+            let mut st = runtime.st.borrow_mut();
+            (st.last_controls, st.verified_at, st.sink_present) = (Some(neutral()), now(), true);
+        }
+        (runtime, calls)
+    }
+
+    fn bass(gain: f64) -> Value {
+        let mut eq = flat_eq();
+        eq["bass"] = json!(gain);
+        eq
+    }
+
+    #[test]
+    fn an_edit_reads_the_filter_first_only_when_its_state_is_not_known() {
+        let dir = Scratch::new();
+        local(async {
+            let (runtime, calls) = playing(dir.path());
+            let first = async |gain: f64| {
+                calls.borrow_mut().clear();
+                runtime.apply(&bass(gain), 0.0, 0.0).await.unwrap();
+                assert_eq!(calls.borrow().last().unwrap(), "pw-dump", "read back");
+                calls.borrow()[0].clone()
+            };
+            // A dragged slider: every step is written at once.
+            assert_eq!(first(1.0).await, "pw-cli");
+            assert_eq!(first(2.0).await, "pw-cli");
+            let unknown: [fn(&mut State); 3] = [
+                |st| st.verified_at = now() - BASELINE_SECONDS - 5.0,
+                |st| st.sink_present = false,
+                |st| st.last_controls = None, // after a failed write
+            ];
+            for (i, forget) in unknown.into_iter().enumerate() {
+                forget(&mut runtime.st.borrow_mut());
+                assert_eq!(first(3.0 + i as f64).await, "pw-dump", "{i}");
+                runtime.st.borrow_mut().sink_present = true;
+            }
+        });
+    }
+
+    #[test]
+    fn the_heartbeat_reads_back_only_an_old_setting_and_still_writes_a_new_one() {
+        let dir = Scratch::new();
+        local(async {
+            let (runtime, calls) = playing(dir.path());
+            let read = now() - 10.0;
+            runtime.st.borrow_mut().verified_at = read;
+            runtime.apply(&flat_eq(), 15.0, 0.0).await.unwrap();
+            assert!(calls.borrow().is_empty());
+            // Not put off: it counts from the last real readback.
+            assert_eq!(runtime.st.borrow().verified_at, read);
+            runtime.st.borrow_mut().verified_at = now() - 20.0;
+            runtime.apply(&flat_eq(), 15.0, 0.0).await.unwrap();
+            assert_eq!(*calls.borrow(), ["pw-dump"]);
+            runtime.apply(&bass(4.0), 15.0, 0.0).await.unwrap();
+            assert!(calls.borrow().contains(&"pw-cli".to_owned()));
+        });
     }
 
     #[test]
@@ -379,6 +545,112 @@ mod processes {
         });
     }
 
+    /// A subscription that reports what the test sends.
+    fn reports(dir: &Path) -> (Runtime, impl Fn(&str) + use<>) {
+        let runtime = runtime(dir);
+        let (tx, rx) = mpsc::unbounded_channel();
+        let child = Command::new("sleep").arg("60").kill_on_drop(true).spawn();
+        *runtime.subscriber.borrow_mut() = Some(Rc::new(Subscriber {
+            child: RefCell::new(child.unwrap()),
+            lines: tokio::sync::Mutex::new(rx),
+            reader: tokio::task::spawn_local(async {}),
+        }));
+        runtime.st.borrow_mut().target_index = Some(1);
+        let say = move |event: &str| tx.send(Line::Text(event.into())).unwrap_or_default();
+        (runtime, say)
+    }
+
+    /// `wait_for_change`, which must come back.
+    async fn woken(runtime: &Runtime, timeout: f64) -> bool {
+        let wait = runtime.wait_for_change(timeout);
+        let limit = Duration::from_secs(20);
+        tokio::time::timeout(limit, wait).await.expect("it returns")
+    }
+
+    #[test]
+    fn a_burst_is_one_wake_but_a_card_or_the_target_is_answered_at_once() {
+        let dir = Scratch::new();
+        local(async {
+            let (runtime, say) = reports(dir.path());
+            for (events, left) in [
+                (
+                    [
+                        "new' on sink #7",
+                        "remove' on sink #8",
+                        "change' on server #0",
+                    ],
+                    0,
+                ),
+                (
+                    ["change' on sink #1", "new' on sink #7", "new' on sink #8"],
+                    2,
+                ),
+                (
+                    ["change' on card #2", "new' on sink #7", "new' on sink #8"],
+                    2,
+                ),
+                (
+                    ["new' on sink #7", "change' on card #2", "new' on sink #8"],
+                    1,
+                ),
+            ] {
+                events.iter().for_each(|e| say(&format!("Event '{e}")));
+                assert!(woken(&runtime, 5.0).await, "{events:?}");
+                let subscriber = runtime.subscriber.borrow().clone().unwrap();
+                let mut lines = subscriber.lines.lock().await;
+                assert_eq!(lines.len(), left, "{events:?}");
+                while lines.try_recv().is_ok() {}
+            }
+        });
+    }
+
+    #[test]
+    fn the_monitor_keeps_its_times() {
+        let dir = Scratch::new();
+        local(async {
+            let (runtime, say) = reports(dir.path());
+            // Nothing happens: the whole time, then the heartbeat.
+            let started = now();
+            assert!(!woken(&runtime, 1.5).await);
+            assert!(now() - started >= 1.5);
+            // One event: soon after it. Polled before the limit, so a slow machine does not fail it.
+            say("Event 'new' on sink #7");
+            tokio::select! {
+                biased;
+                _ = runtime.wait_for_change(5.0) => {}
+                () = sleep(0.7) => panic!("an output change waits too long"),
+            }
+            // Events without a pause: until they settle, but not for ever.
+            let flood = async {
+                loop {
+                    say("Event 'new' on sink #7");
+                    tokio::task::yield_now().await;
+                }
+            };
+            let started = now();
+            tokio::select! {
+                biased;
+                () = flood => {}
+                changed = woken(&runtime, 5.0) => assert!(changed),
+            }
+            assert!(now() - started >= EVENT_DRAIN_SECONDS);
+        });
+    }
+
+    #[test]
+    fn a_line_past_the_limit_starts_the_subscription_again() {
+        let dir = Scratch::new();
+        let body = "head -c 70000 /dev/zero | tr '\\0' x; exec sleep 60";
+        let runtime = with_tool(dir.path(), "pactl", body);
+        local(async {
+            assert!(
+                woken(&runtime, 10.0).await,
+                "look again, an event may be lost"
+            );
+            assert!(runtime.subscriber.borrow().is_none());
+        });
+    }
+
     #[test]
     fn a_subscription_that_ends_is_polled_around_and_started_again() {
         let dir = Scratch::new();
@@ -401,28 +673,26 @@ mod processes {
         let dir = Scratch::new();
         let log = dir.path().join("log");
         let body = format!(
-            "case $1 in subscribe) exec sleep 60;; get-default-sink) echo DeckyEQ;; *) echo \"$@\" >> '{}';; esac",
+            "case $1 in subscribe) exec sleep 60;; get-default-sink) echo DeckyEQ;; *) echo \"$SEEN $@\" >> '{}';; esac",
             log.display()
         );
         let runtime = with_tool(dir.path(), "pactl", &body);
         local(async {
             assert!(!runtime.wait_for_change(0.1).await);
             let subscriber = runtime.subscriber.borrow().clone().unwrap();
-            let child = Command::new("sleep").arg("60").spawn().unwrap();
-            let filter = Rc::new(Filter {
-                pid: child.id().unwrap() as i32,
-                child: RefCell::new(child),
-                reader: tokio::task::spawn_local(async {}),
-            });
+            let filter = filter();
             *runtime.process.borrow_mut() = Some(filter.clone());
             runtime.st.borrow_mut().target = Some("alsa_output.speakers".into());
+            let env = &runtime.env;
+            env.borrow_mut().insert("SEEN".into(), "session".into());
             runtime.abandon().await;
             assert!(wait_exit(&filter.child, 5.0).await);
+            assert_eq!(exited(&filter.child), Some(-15)); // SIGTERM, as the log says it
             assert!(wait_exit(&subscriber.child, 5.0).await);
             runtime.abandon().await; // Decky unloads again for an uninstall.
             assert_eq!(
                 std::fs::read_to_string(&log).unwrap(),
-                "set-default-sink alsa_output.speakers\n"
+                "session set-default-sink alsa_output.speakers\n"
             );
         });
     }

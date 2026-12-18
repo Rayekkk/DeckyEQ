@@ -403,6 +403,7 @@ fn a_filter_that_crashes_is_paused_and_keeps_its_backoff() {
                 }
                 sleep(0.05).await;
             }
+            assert!(!s.service.runtime.running());
             s.event().await;
             assert_eq!(s.phase(), "error");
             // Why, without the home folder, which names the user.
@@ -535,14 +536,101 @@ fn a_1_0_restore_is_kept_after_a_hiccup_and_dropped_when_refused() {
 }
 
 #[test]
+fn a_1_0_restore_waits_for_its_port() {
+    session(
+        |_| {},
+        |s| async move {
+            let mut journal = owed(SPEAKER, true);
+            journal["pending"][0]["port"] = json!("analog-output-headphones");
+            s.owe(journal);
+            s.service.runtime.recover().await.unwrap();
+            assert_eq!(s.level(0), 45864);
+            s.port("analog-output-headphones");
+            s.service.runtime.recover().await.unwrap();
+            assert_eq!(s.level(0), 20000);
+            assert!(!s.journal().exists());
+        },
+    );
+}
+
+#[test]
+fn a_1_0_restore_is_made_once_while_another_still_waits() {
+    session(
+        |_| {},
+        |s| async move {
+            let mut journal = owed(SPEAKER, true);
+            let dock = owed("alsa_output.dock", true);
+            let pending = journal["pending"].as_array_mut().unwrap();
+            pending.push(dock["pending"][0].clone());
+            s.owe(journal);
+            s.service.runtime.recover().await.unwrap();
+            assert_eq!(s.level(0), 20000);
+            s.audio.borrow_mut().sinks[0] = sink(SPEAKER, 1, "analog-output-speaker", 30000);
+            s.service.runtime.recover().await.unwrap();
+            assert_eq!(s.level(0), 30000, "the user's volume since");
+            // Nothing new: the file is not written again on every audio event.
+            s.owe(dock.clone());
+            s.service.runtime.recover().await.unwrap();
+            let kept = std::fs::read_to_string(s.journal()).unwrap();
+            assert_eq!(kept, dock.to_string());
+        },
+    );
+}
+
+#[test]
+fn the_1_0_journal_changes_the_output_only_from_its_own_to_a_connected_one() {
+    session(
+        |_| {},
+        |s| async move {
+            for (default, previous) in [(HEADSET, SPEAKER), (LEGACY_SINK_NAME, "alsa_output.gone")]
+            {
+                s.audio.borrow_mut().default = default.into();
+                s.owe(json!({"version": 3, "previous": previous}));
+                s.service.runtime.recover().await.unwrap();
+                assert_eq!(s.audio.borrow().default, default);
+            }
+        },
+    );
+}
+
+#[test]
+fn a_1_0_journal_that_cannot_be_saved_does_not_block_eq() {
+    use dk::fs::fault;
+    session(
+        |_| {},
+        |s| async move {
+            s.owe(owed("alsa_output.dock", true));
+            fault::fail_after_bytes(0, fault::ENOSPC);
+            let started = s
+                .service
+                .runtime
+                .start(&bass(4.0), SPEAKER, 0.0, true)
+                .await;
+            assert!(!fault::steps().is_empty(), "it was tried");
+            fault::clear();
+            started.unwrap();
+            assert!(s.plays(&bass(4.0)));
+        },
+    );
+}
+
+#[test]
 fn an_unreadable_1_0_journal_is_set_aside_and_does_not_block_eq() {
     session(
         |_| {},
         |s| async move {
-            s.owe(json!({"version": 3, "previous": []}));
-            assert!(s.service.runtime.recover().await.is_err());
-            assert!(!s.journal().exists());
-            assert!(s.journal().with_file_name("routing.invalid.json").exists());
+            let entry = owed(HEADSET, false)["pending"][0].clone();
+            for bad in [
+                json!({"version": 3, "previous": []}),
+                json!({"version": 4}),
+                json!({"version": 3, "pending": vec![entry; 9]}),
+            ] {
+                s.owe(bad.clone());
+                assert!(s.service.runtime.recover().await.is_err(), "{bad}");
+                assert!(!s.journal().exists());
+                assert!(s.journal().with_file_name("routing.invalid.json").exists());
+            }
+            s.owe(json!({"version": 4}));
             s.enable().await;
         },
     );
@@ -772,6 +860,7 @@ fn a_filter_wireplumber_never_links_is_ended() {
     session(
         |_| {},
         |s| async move {
+            s.audio.borrow_mut().sinks.pop(); // The speaker is the only output.
             s.audio.borrow_mut().unlinked = true;
             let error = s.refused("enable", json!({"enabled": true})).await;
             assert!(error.contains("needs WirePlumber 0.5"), "{error}");
@@ -792,6 +881,26 @@ fn another_deckyeq_filter_is_left_alone() {
             assert!(error.starts_with("Another DeckyEQ"), "{error}");
             assert!(!s.service.runtime.has_process());
             assert_eq!(s.audio.borrow().writes, Vec::<Vec<String>>::new());
+        },
+    );
+}
+
+#[test]
+fn a_filter_still_unloading_is_waited_for() {
+    session(
+        |_| {},
+        |s| async move {
+            let mut old = sink(SINK_NAME, 9, "", UNITY_VOLUME);
+            old["properties"] = json!({"deckyeq.owner": "the last copy"});
+            s.audio.borrow_mut().sinks.push(old);
+            let eq = bass(4.0);
+            let (started, ()) =
+                tokio::join!(s.service.runtime.start(&eq, SPEAKER, 0.0, true), async {
+                    s.until("seen", || s.audio.borrow().scans > 0).await;
+                    s.audio.borrow_mut().sinks.pop();
+                });
+            started.unwrap();
+            assert!(s.plays(&eq));
         },
     );
 }
@@ -853,6 +962,7 @@ fn choosing_deckyeq_in_steam_keeps_the_volume_heard() {
             s.event().await;
             assert_eq!(s.audio.borrow().sinks[0]["mute"], json!(true));
             assert_eq!(s.audio.borrow().own["mute"], json!(false));
+            assert_eq!(set(), [SPEAKER, SINK_NAME]); // Never heard in between.
 
             // Settled: nothing is written again.
             s.audio.borrow_mut().writes.clear();
