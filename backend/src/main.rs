@@ -123,8 +123,7 @@ impl Eq {
     }
 
     async fn start_steps(&self) -> Result<(), Error> {
-        #[cfg(unix)]
-        if nix::unistd::geteuid().is_root() {
+        if dk::fs::is_root() {
             // Settings and presets written as root would lock the user out of them later.
             return Err(Error::new(
                 "RuntimeError",

@@ -394,16 +394,9 @@ impl Runtime {
     pub fn new(directory: &Path, plugin_dir: &Path) -> Result<Self, Error> {
         let directory = safe_directory(directory)?;
         let tools: Vec<_> = TOOLS.iter().map(|t| (*t, dk::process::which(t))).collect();
-        let root = {
-            #[cfg(unix)]
-            {
-                nix::unistd::geteuid().is_root()
-            }
-            #[cfg(not(unix))]
-            true
-        };
-        let supported =
-            cfg!(target_os = "linux") && !root && tools.iter().all(|(_, p)| p.is_some());
+        let supported = cfg!(target_os = "linux")
+            && !dk::fs::is_root()
+            && tools.iter().all(|(_, p)| p.is_some());
         let reason = (!supported).then(|| {
             "Requires a non-root Decky session on Linux with system PipeWire and PulseAudio compatibility tools.".into()
         });

@@ -324,7 +324,7 @@ pub fn validate_eq(value: Option<&Value>, legacy: bool) -> Result<Value, Error> 
         }
         let hz = frequency(band.get("frequency"), legacy)?;
         let gain = number(band.get("gain"), &gain_low, &gain_high, "Band gain")?;
-        cleaned.push(band_value(kind, hz, gain, q));
+        cleaned.push(self::band(hz, gain, q, kind, false));
     }
     let flag = |key: &str| match map.get(key) {
         None if STAGE_KEYS.contains(&key) => Some(true),
@@ -356,10 +356,6 @@ pub fn validate_eq(value: Option<&Value>, legacy: bool) -> Result<Value, Error> 
         json!({"bands": cleaned, "bass": bass, "treble": treble, "preamp": preamp, "auto_headroom": auto_headroom,
               "width": width, "limiter": limiter}),
     )
-}
-
-fn band_value(kind: &str, frequency: f64, gain: f64, q: f64) -> Value {
-    json!({"type": kind, "frequency": frequency, "gain": gain, "q": q})
 }
 
 /// Steam app ids, including the large ones of non-Steam shortcuts (`[0-9]{1,20}`).
