@@ -257,7 +257,7 @@ fn plugin(eq: Rc<Eq>) -> Plugin {
         })
         .rpc(&rpc, "updates_check", &[], &[], {
             let eq = at(&eq);
-            // The panel checks only when asked to.
+            // Called by the button and by the panel's own daily check.
             move |[]| {
                 let eq = eq.clone();
                 async move { Ok(eq.updates.check(true).await) }

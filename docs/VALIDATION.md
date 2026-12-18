@@ -226,9 +226,8 @@ volume buttons behave normally. Previous plugin kept as a backup on the device.
 - The About preview and no-release response were inspected at a 300 px panel
   width with no horizontal overflow. The preview uses simulated update responses;
   this does not verify a real GitHub download on SteamOS.
-- No console installation, Git commit, tag or public release was performed during
-  this local preparation. Linux filesystem download tests and native UI acceptance
-  remain outside this Windows run.
+- Linux filesystem download tests and native UI acceptance were outside this
+  Windows run.
 
 ## Automated local coverage
 

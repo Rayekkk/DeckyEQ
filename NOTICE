@@ -34,7 +34,7 @@ under DeckyEQ's license.
 The graph follows the public PipeWire filter-chain API and the upstream
 sink-eq6 example. No Lenovo or Nahimic assets or presets are included.
 
-The numeric community preset "Legion Go S · Original" is attributed to GAZuOOT.
+The numeric community preset "Legion Go S" is attributed to GAZuOOT.
 Source, original file hashes, actual PipeWire parsing behavior and parameter
 mapping are documented in docs/GO_S_PRESET.md. The original configuration file
 and archive are not redistributed; the preset uses DeckyEQ's own JSON format.

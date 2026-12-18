@@ -372,13 +372,13 @@ already clipped material can still overshoot between samples by up to about 2.5 
 cycle at 20 Hz) and releases over 100 ms; together they delay the sound by about 3 ms.
 Both always run; below their ceilings they change nothing. Very large boosts limited
 this way can sound compressed; automatic headroom prevents that (below). Turning EQ
-on starts the filter neutral (flat, 0 dB) at a lowered level, writes your settings in
-one step and then raises the level; turning it off moves it back to neutral before it ends. WirePlumber linking the filter
+on starts the filter neutral (flat, 0 dB), then moves it to your settings like any edit: a
+lower level before the filters, a higher one only after they are read back; turning it off moves it back to neutral before it ends. WirePlumber linking the filter
 in or out of the playback path is therefore inaudible apart from its 3 ms delay.
 The volume of the Legion Go 2 speakers is set in hardware after the digital signal,
 so a boost that crosses full scale would clip at any volume; the limiter turns such
 peaks down smoothly instead. On the device, with a -1 dBFS test ceiling, a +9 dB
-boosted 70 Hz tone stayed at -1.00 dBFS with 0.4–0.6% THD, where the unlimited
+boosted 70 Hz tone stayed at -1.00 dBFS with 0.01% THD, where the unlimited
 signal reached +6.9 dBFS. The
 filter graph is therefore stereo: every filter runs once per channel (`band0_l`,
 `band0_r`, ...), sharing the same values. Presets and settings store `width` and
@@ -458,7 +458,7 @@ re-reads the filter's controls every 15 seconds while EQ is active; if the event
 stream is unavailable it falls back to checking every 1.5 seconds.
 At boot, until the audio session first answers, the panel shows only
 **Connecting to …**. A tool that does not answer (for example `pw-dump` timing out
-while a game loads) leaves the filter playing; only three such misses in a row, or a real mismatch, pause
+while a game loads) leaves the filter playing; only a fourth such miss in a row, or a real mismatch, pauses
 EQ. If PipeWire restarts under the filter, DeckyEQ builds it again without an error, and
 waits quietly if WirePlumber takes a while to link it again. A filter that ends by itself
 within 10 seconds of starting shows **The equalizer stopped: …** and is retried with the backoff below.
