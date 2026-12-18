@@ -9,7 +9,8 @@ development builds (1.0.0, 1.1.0 and 1.1.1 before the first public release), not
 ## 2.0.0 (2026-12-17): DeckyKit-RS v0.4.0
 
 Device: Legion Go 2, SteamOS 3.9.8, Decky Loader 4.0.0, installed through Decky's installer over 1.2.0. The speakers
-were muted, so levels were recorded at the filter's output; no listening test yet.
+were muted, so levels were recorded at the filter's output. On 2026-12-19 I listened to 2.0.0 on the Legion Go 2 and it
+sounds right.
 
 - `npm run check` passes on Windows (the backend's tests also in WSL).
 - Update from 1.2.0: settings file untouched, 1.2.0 stopped in 0.1 s, one filter, one `pactl subscribe`, default output
