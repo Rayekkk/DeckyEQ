@@ -111,6 +111,28 @@ fn invalid_numbers_widths_frequencies_and_shapes_are_refused() {
     let mut eq = flat_eq();
     eq["command"] = json!("anything");
     assert!(validate_eq(Some(&eq), false).is_err());
+    let mut eq = flat_eq();
+    eq["bands"][2]["command"] = json!("anything");
+    assert_eq_error(validate_eq(Some(&eq), false), "Band 3 is invalid.");
+}
+
+#[test]
+fn only_errors_written_for_users_count_as_the_plugins_own() {
+    let named = |name: &'static str| Error::new(name, "x");
+    for own in [
+        eq_error("x"),
+        tool_error("x"),
+        node_gone("x"),
+        output_gone("x"),
+    ] {
+        assert!(is_eq(&own) && is_value_error(&own), "{own}");
+    }
+    for damaged in ["ValueError", "JSONDecodeError", "UnicodeDecodeError"] {
+        assert!(!is_eq(&named(damaged)) && is_value_error(&named(damaged)));
+    }
+    for other in ["RuntimeError", "PermissionError"] {
+        assert!(!is_eq(&named(other)) && !is_value_error(&named(other)));
+    }
 }
 
 #[test]
@@ -132,6 +154,25 @@ fn bad_import_documents_are_refused() {
     assert_eq_error(
         decode_import(r#"{"version":2,"format":"something-else"}"#),
         "This is not a DeckyEQ preset file.",
+    );
+    let mut newer = export_document(&initial_state(), false).unwrap();
+    newer["version"] = json!(3);
+    assert_eq_error(
+        decode_import(&newer.to_string()),
+        "Unsupported preset file version.",
+    );
+}
+
+#[test]
+fn a_preset_file_may_be_256_kib_and_no_larger() {
+    let file = export_document(&initial_state(), false)
+        .unwrap()
+        .to_string();
+    let full = format!("{file}{}", " ".repeat(256 * 1024 - file.len()));
+    assert_eq!(decode_import(&full).unwrap().len(), 1);
+    assert_eq_error(
+        decode_import(&format!("{full} ")),
+        "Preset files must be no larger than 256 KiB.",
     );
 }
 
@@ -176,7 +217,9 @@ fn the_state_round_trips_through_validation() {
     let state = initial_state();
     assert_eq!(validate_state(&state).unwrap(), state);
     let portable = portable_state(&state);
-    assert!(portable.get("games").is_none() && portable.get("scope").is_none());
+    for unused in ["games", "scope", "outside"] {
+        assert!(portable.get(unused).is_none(), "{unused}");
+    }
 }
 
 #[test]
@@ -228,6 +271,46 @@ fn broken_settings_are_refused_whole() {
     }
 }
 
+#[test]
+fn preset_ids_are_32_hex_digits() {
+    for id in ["abc", &"g".repeat(32), &"A".repeat(32)] {
+        let mut state = initial_state();
+        state["presets"] = json!([{"id": id, "name": "X", "eq": flat_eq()}]);
+        assert_eq_error(validate_state(&state), "Invalid preset identity.");
+    }
+}
+
+#[test]
+fn settings_hold_at_most_64_presets_and_200_games() {
+    let filled = |presets: usize, games: usize| {
+        let mut state = initial_state();
+        state["presets"] = (0..presets)
+            .map(|i| json!({"id": format!("{i:032x}"), "name": "X", "eq": flat_eq()}))
+            .collect();
+        state["games"] = (0..games)
+            .map(|i| {
+                let game = json!({"name": "X", "selected": "flat", "working": flat_eq()});
+                (i.to_string(), game)
+            })
+            .collect::<Map<_, _>>()
+            .into();
+        validate_state(&state)
+    };
+    assert!(filled(64, 200).is_ok());
+    assert_eq_error(filled(65, 0), "Invalid preset library.");
+    assert_eq_error(filled(0, 201), "Invalid game sounds.");
+}
+
+#[test]
+fn a_game_needs_an_app_id_and_falls_back_to_flat_without_its_preset() {
+    let mut state = initial_state();
+    state["games"] = json!({"730": {"name": "Game", "selected": "deleted", "working": flat_eq()}});
+    let loaded = validate_state(&state).unwrap();
+    assert_eq!(loaded["games"]["730"]["selected"], "flat");
+    state["games"]["x"] = state["games"]["730"].clone();
+    assert_eq_error(validate_state(&state), "Invalid game sound.");
+}
+
 fn switch_scope_to_a_game(state: &mut Value) {
     state["games"] =
         json!({"730": {"name": "Game", "selected": "more-bass", "working": flat_eq()}});
@@ -247,11 +330,33 @@ fn names_that_disguise_or_hide_are_refused_when_new_and_kept_when_saved() {
     for saved in ["a\u{202e}b", "a\u{7f}b"] {
         assert_eq!(name(Some(&json!(saved)), true).unwrap(), saved);
     }
+    assert!(name(Some(&json!("a\nb")), true).is_err());
     // A game's title comes from Steam: cleaned, not refused.
     assert_eq!(
         game_name(Some(&json!("Ha\u{202e}des")), false).unwrap(),
         "Hades"
     );
+}
+
+#[test]
+fn a_joiner_is_kept_only_between_two_drawn_characters() {
+    let family = "👨\u{200d}👩\u{200d}👧";
+    assert_eq!(name(Some(&json!(family)), false).unwrap(), family);
+    for bad in ["a\u{200d}", "\u{200d}a", "a \u{200d}b", "a\u{200d} b"] {
+        assert!(name(Some(&json!(bad)), false).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn a_game_title_has_at_most_128_characters_and_no_control_ones() {
+    let longest = "ż".repeat(128);
+    for stored in [false, true] {
+        let title = |text: &str| game_name(Some(&json!(text)), stored);
+        assert_eq!(title(&longest).unwrap(), longest);
+        for bad in [&format!("{longest}ż"), "a\nb", "a\u{7f}b"] {
+            assert_eq_error(title(bad), "Invalid game name.");
+        }
+    }
 }
 
 #[test]

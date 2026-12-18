@@ -132,6 +132,98 @@ fn the_limiter_keeps_moderate_boosts_loud() {
     assert!((headroom(&eq).0 + excess).abs() < 1e-4);
 }
 
+/// Flat, with the first bands set to (type, frequency, q, gain).
+fn eq_with(bands: &[(&str, f64, f64, f64)]) -> Value {
+    let mut eq = flat_eq();
+    for (i, (kind, frequency, q, gain)) in bands.iter().enumerate() {
+        eq["bands"][i] = json!({"type": kind, "frequency": frequency, "q": q, "gain": gain});
+    }
+    eq
+}
+
+#[test]
+fn the_headroom_of_awkward_curves_is_the_one_of_1_2() {
+    // Values from the 1.2.0 backend. Peaks below 10 Hz or just under Nyquist count as they did there.
+    let (low, high, bell) = ("lowshelf", "highshelf", "peaking");
+    for (what, bands, want) in [
+        (
+            "two bells between the octaves",
+            &[(bell, 360.0, 5.0, 12.0), (bell, 600.0, 1.2, 12.0)][..],
+            -10.7473,
+        ),
+        (
+            "a band at 0 Hz does nothing, the peak is at 0 Hz",
+            &[(bell, 0.0, 1.0, -4.0), (low, 20.0, 0.2, 12.0)],
+            -6.0,
+        ),
+        (
+            "a peak below 10 Hz",
+            &[
+                (low, 40.0, 0.2, 12.0),
+                (high, 25.0, 1.0, -6.0),
+                (high, 20.0, 0.2, 6.0),
+            ],
+            -6.0,
+        ),
+        (
+            "a peak at 23 kHz, raised by a constant 12 dB",
+            &[
+                (low, 17000.0, 0.2, -12.0),
+                (high, 16000.0, 0.2, 12.0),
+                (low, 10000.0, 0.2, -12.0),
+                (high, 20000.0, 0.2, -12.0),
+                (low, 48000.0, 1.0, 12.0),
+            ],
+            -6.4783,
+        ),
+        (
+            "a rise up to Nyquist",
+            &[
+                (bell, 20000.0, 0.2, 9.0),
+                (low, 19000.0, 0.2, -12.0),
+                (bell, 20000.0, 0.5, -9.0),
+                (high, 19000.0, 0.2, 9.0),
+                (bell, 17000.0, 0.2, -6.0),
+            ],
+            -3.0,
+        ),
+    ] {
+        assert_eq!(headroom(&eq_with(bands)), (want, want), "{what}");
+    }
+}
+
+#[test]
+fn a_band_plays_only_through_the_filter_of_its_type() {
+    let eq = eq_with(&[
+        ("peaking", 63.0, 1.0, 3.0),
+        ("lowshelf", 125.0, 1.0, 4.0),
+        ("highshelf", 8000.0, 1.0, 5.0),
+    ]);
+    let values = controls(&eq, 0.0).unwrap();
+    for (band, want) in [[3.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 5.0]]
+        .into_iter()
+        .enumerate()
+    {
+        let gains = ["", "_low", "_high"]
+            .map(|suffix| get(&values, &format!("band{band}{suffix}_r:Gain")).unwrap());
+        assert_eq!(gains, want, "band {band}");
+    }
+}
+
+#[test]
+fn frequencies_cut_to_the_graph_rate_still_match() {
+    let expected = controls(&eq_with(&[("peaking", 48000.0, 1.0, 0.0)]), 0.0).unwrap();
+    let cut = |rate: f64| -> Controls {
+        let cut = |(k, v): &(String, f64)| match k.ends_with(":Freq") {
+            true => (k.clone(), v.min(rate)),
+            false => (k.clone(), *v),
+        };
+        expected.iter().map(cut).collect()
+    };
+    assert!(same_controls(&cut(44100.0), &expected));
+    assert!(!same_controls(&cut(30000.0), &expected)); // no graph runs at 30 kHz: an old value
+}
+
 fn finite() -> impl Strategy<Value = f64> {
     any::<f64>().prop_filter("finite", |f| f.is_finite())
 }
