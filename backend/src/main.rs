@@ -21,6 +21,7 @@ mod storage;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use dk::json;
 use dk::plugin::Plugin;
 use dk::rpc::{Boundary, TypedMethods, on};
 
@@ -46,12 +47,18 @@ fn plugin(eq: Rc<Eq>) -> Plugin {
             &[],
             on(&eq, Eq::set_game),
         )
-        .rpc(&rpc, "updates_check", &[], &[], on(&eq, Eq::updates_check))
+        .rpc(
+            &rpc,
+            "updates_check",
+            &[],
+            &[("channel", json!("stable"))],
+            on(&eq, Eq::updates_check),
+        )
         .rpc(
             &rpc,
             "updates_download",
             &["expected_version"],
-            &[],
+            &[("channel", json!("stable"))],
             on(&eq, Eq::updates_download),
         )
         .on_main(move || async move { start.start().await })

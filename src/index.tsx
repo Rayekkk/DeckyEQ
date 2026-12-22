@@ -6,7 +6,7 @@ import { App } from "./App";
 import { EqualizerIcon, FileUI } from "./shared";
 import { Controller } from "./controller";
 import { Result, Snapshot } from "./types";
-import { UpdateCheck, UpdateController, UpdateDownload } from "@rayek/deckykit/frontend/about";
+import { UpdateChannel, UpdateCheck, UpdateController, UpdateDownload } from "@rayek/deckykit/frontend/about";
 import { notify } from "@rayek/deckykit/frontend/ui";
 
 // A backend that never answers must not lock the panel: the controller treats a timeout like a
@@ -27,8 +27,8 @@ const perform = (action: string, payload: Record<string, unknown>, revision: num
   within(45, performAction(action, payload, revision));  // Long enough for a filter rebuild.
 const setGame = callable<[string, string], Result>("set_game");
 const GAME_POLL_MS = 2000, GAME_RETRY_MS = 30_000;
-const checkUpdates = callable<[], UpdateCheck>("updates_check");
-const downloadUpdate = callable<[string], UpdateDownload>("updates_download");
+const checkUpdates = callable<[channel?: UpdateChannel], UpdateCheck>("updates_check");
+const downloadUpdate = callable<[version: string, channel?: UpdateChannel], UpdateDownload>("updates_download");
 // Decky rejects the picker promise when the user closes it; that is not an error.
 const picked = (request: ReturnType<typeof openFilePicker>) =>
   request.then(result => result?.realpath || result?.path || null, () => null);
@@ -41,7 +41,7 @@ const toast = (body: string) => notify("DeckyEQ", body);
 
 export default definePlugin(() => {
   const controller = new Controller({ status, perform });
-  const updates = new UpdateController({ check: checkUpdates, download: downloadUpdate }, "deckyeq");
+  const updates = new UpdateController({ check: checkUpdates, download: downloadUpdate, channels: true }, "deckyeq");
   updates.watch();
   // Runs while the QAM is closed too: a game with its own sound gets it within two seconds of starting.
   // null: not reported yet, so the first tick also reports "no game" (a reboot may have left one active).

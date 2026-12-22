@@ -54,6 +54,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   plugins.splice(0).forEach(plugin => plugin.onDismount());
+  localStorage.clear();
   vi.useRealTimers();
 });
 
@@ -339,6 +340,20 @@ it("keeps updates in About and retains a requested result while QAM is hidden", 
   plugin.onDismount();
   fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
   expect(decky.checkUpdates).toHaveBeenCalledTimes(2);
+});
+
+it("sends the update channel chosen in About with every check and download", async () => {
+  const newer = (latest_version: string) => ({ ok: true, current_version: "1.0.0", latest_version, update_available: true, download_available: true });
+  const update = (version: string) => act(async () => { fireEvent.click(screen.getByRole("button", { name: `Update to ${version}` })); });
+  decky.checkUpdates.mockImplementation(async (channel: string) => newer(channel === "beta" ? "2.1.0-pre.1" : "2.0.1"));
+  decky.downloadUpdate.mockResolvedValue({ ok: false, error: "The disk is full." });
+  await setup();
+  open("About");
+  await update("2.0.1");
+  await act(async () => { fireEvent.change(screen.getByRole("combobox", { name: "Update channel" }), { target: { value: "beta" } }); });
+  await update("2.1.0-pre.1");
+  expect(decky.checkUpdates.mock.calls).toEqual([["stable"], ["beta"]]);
+  expect(decky.downloadUpdate.mock.calls).toEqual([["2.0.1", "stable"], ["2.1.0-pre.1", "beta"]]);
 });
 
 it("pauses hidden polling but accepts an explicit preset selection", async () => {

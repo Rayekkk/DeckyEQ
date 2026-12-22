@@ -12,6 +12,7 @@ import "./style.css";
 const engine = new PreviewEngine();
 const controller = new Controller(engine);
 const updates = new UpdateController({
+  channels: true,
   check: async () => ({ ok: true, current_version: version, update_available: false, download_available: false, no_release: true }),
   download: async () => ({ ok: false, error: "Downloads are simulated in this preview." }),
 });

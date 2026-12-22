@@ -189,10 +189,14 @@ DeckyEQ installs nothing without your confirmation. It asks GitHub for a new rel
 then once a day, and shows a green banner and Decky's update badge when there is one. If the repository
 has no release yet, About says **No public release yet**.
 
+**Update channel** says which versions are offered: **Stable**, the default, only full releases; **Beta** also test
+versions such as `2.1.0-pre.1` before their full release. Back on **Stable** you keep the installed version until a
+newer full release is out.
+
 ### How updates are checked
 
-Only stable releases are offered, and only a `DeckyEQ-X.Y.Z.zip` that a GitHub Actions run in
-this repository uploaded to the release. Before the ZIP is saved,
+Only stable releases are offered, on **Beta** also test versions, and only a `DeckyEQ-<version>.zip`
+that a GitHub Actions run in this repository uploaded to the release. Before the ZIP is saved,
 DeckyEQ checks its SHA-256 digest, size, contents, plugin name and version. The digest proves
 the file arrived intact, not who built it; `gh attestation verify DeckyEQ-X.Y.Z.zip --repo Rayekkk/DeckyEQ`
 shows that GitHub Actions built it from this repository. A failed download never leaves a

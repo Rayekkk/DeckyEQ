@@ -12,7 +12,7 @@ use std::time::Duration;
 use dk::Error;
 use dk::plugin::{error, info};
 use dk::rpc::{fail, ok, with};
-use dk::update::{Config, Updates};
+use dk::update::{Channel, Config, Updates};
 use serde_json::{Map, Value, json};
 use tokio::sync::Notify;
 
@@ -204,15 +204,15 @@ impl Eq {
     }
 
     /// Called by the button and by the panel's own daily check.
-    pub async fn updates_check(self: Rc<Self>, (): ()) -> Result<Value, Error> {
-        Ok(self.updates.check(true).await)
+    pub async fn updates_check(self: Rc<Self>, (channel,): (Channel,)) -> Result<Value, Error> {
+        Ok(self.updates.check_in(channel, true).await)
     }
 
     pub async fn updates_download(
         self: Rc<Self>,
-        (expected_version,): (String,),
+        (expected_version, channel): (String, Channel),
     ) -> Result<Value, Error> {
-        Ok(self.updates.download(&expected_version).await)
+        Ok(self.updates.download_from(channel, &expected_version).await)
     }
 
     /// Ends the audio at once; unsaved slider edits are kept.
