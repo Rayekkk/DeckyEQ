@@ -13,6 +13,7 @@
 //! one thread; state lives in cells borrowed only between awaits, since the monitor waits for events while a change runs.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::rc::Rc;
@@ -424,6 +425,8 @@ struct State {
     /// pactl's entries for our sink and the target, from the last scan.
     own_sink: Option<Value>,
     target_sink: Option<Value>,
+    /// Outputs that one_volume() is giving the filter's own volume: that volume, and the output's with it.
+    handed: HashMap<String, (Vec<i64>, Vec<i64>)>,
     /// The target's pactl index: its events (e.g. a port switch) need a quick reaction.
     target_index: Option<u64>,
     node: Option<Value>,
@@ -950,15 +953,24 @@ impl Runtime {
             (st.default.clone(), st.target.clone().unwrap_or_default())
         };
         if default == SINK_NAME {
+            // An attempt cut short may have set the output already: its volume has the filter's in it then.
+            let handed = self.st.borrow().handed.get(&target)
+                == Some(&(own.values.clone(), output.values.clone()));
             // PulseAudio volumes are cubic, so the product of the two volumes is the volume heard.
-            let factor =
-                *own.values.iter().max().expect("1-32 values") as f64 / UNITY_VOLUME as f64;
+            let factor = match handed {
+                true => 1.0,
+                false => {
+                    *own.values.iter().max().expect("1-32 values") as f64 / UNITY_VOLUME as f64
+                }
+            };
             let heard =
                 |v: &i64| (10 * UNITY_VOLUME).min((*v as f64 * factor).round_ties_even() as i64);
             let heard = Level {
                 values: output.values.iter().map(heard).collect(),
                 mute: output.mute || own.mute,
             };
+            let volumes = (own.values.clone(), heard.values.clone());
+            self.st.borrow_mut().handed.insert(target.clone(), volumes);
             let mut writes = vec![];
             if heard != output {
                 writes.push((target.clone(), heard));
@@ -973,11 +985,15 @@ impl Runtime {
             for (name, level) in &writes {
                 self.put_level(name, level).await?;
             }
+            self.st.borrow_mut().handed.clear(); // From here on a volume of the filter is a new choice.
             self.run_args("pactl", &["set-default-sink", &target])
                 .await?;
             self.st.borrow_mut().default = target;
-        } else if own != unity {
-            self.put_level(SINK_NAME, &unity).await?;
+        } else {
+            self.st.borrow_mut().handed.clear();
+            if own != unity {
+                self.put_level(SINK_NAME, &unity).await?;
+            }
         }
         Ok(())
     }

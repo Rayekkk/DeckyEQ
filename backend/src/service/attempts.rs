@@ -12,6 +12,7 @@ use dk::fs::fault;
 use super::session_tests::{Audio, HEADSET, PRIVATE, SPEAKER, Session, Trouble, local, open};
 use super::*;
 use crate::graph::{LEVEL, MUTED, get};
+use crate::runtime::UNITY_VOLUME;
 use crate::tests::bass;
 
 #[derive(Clone, Copy, Debug)]
@@ -344,13 +345,13 @@ async fn recovered(s: Session, attempt: Attempt, ok: bool, good: &(String, Phase
 }
 
 fn every_call_in_trouble(attempts: &'static [Attempt]) {
-    use Trouble::{Nonsense, PanicAfter, PanicBefore, Silence};
+    use Trouble::{Late, Nonsense, PanicAfter, PanicBefore, Silence};
     together(async {
         let mut all: Vec<Pin<Box<dyn Future<Output = ()>>>> = vec![];
         for &attempt in attempts {
             let (calls, good) = untroubled(attempt).await;
             for call in 0..calls {
-                for trouble in [Silence, Nonsense, PanicBefore, PanicAfter] {
+                for trouble in [Silence, Late, Nonsense, PanicBefore, PanicAfter] {
                     let good = good.clone();
                     all.push(Box::pin(async move {
                         let what = format!("{:?}, {trouble:?} at call {call}", attempt.1);
@@ -358,7 +359,7 @@ fn every_call_in_trouble(attempts: &'static [Attempt]) {
                         let at = s.audio.borrow().calls + call;
                         s.audio.borrow_mut().at = Some((at, trouble));
                         let ok = answered(&s, attempt, &what).await;
-                        if trouble != Silence {
+                        if !matches!(trouble, Silence | Late) {
                             s.at_rest().await; // Otherwise the monitor finishes it, half a second later.
                         }
                         recovered(s, attempt, ok, &good).await;
@@ -501,5 +502,136 @@ fn an_output_that_leaves_or_a_game_that_starts_in_the_middle_is_followed() {
             }));
         }
         all
+    });
+}
+
+/// DeckyEQ was chosen in Steam with a volume of its own.
+fn chosen(s: &Session, own: i64, muted: bool) {
+    let mut audio = s.audio.borrow_mut();
+    audio.default = SINK_NAME.into();
+    let sink = audio.sink(SINK_NAME);
+    for channel in ["front-left", "front-right"] {
+        sink["volume"][channel]["value"] = json!(own);
+    }
+    sink["mute"] = json!(muted);
+}
+
+#[test]
+fn the_volume_heard_moves_to_the_output_once_whatever_fails() {
+    use Trouble::{Late, Nonsense, PanicAfter, PanicBefore, Silence};
+    const ON_SPEAKERS: Attempt = (&[ON], Event, same);
+    // The volume and mute of DeckyEQ, and what the speakers may end at from their 45864. Above 100% DeckyEQ is lowered
+    // first, so a pass cut short after that leaves the speakers as they were: quieter, never louder.
+    let cases: [(i64, bool, &[i64]); 4] = [
+        (UNITY_VOLUME / 2, false, &[22932]),
+        (UNITY_VOLUME / 2, true, &[22932]),
+        (UNITY_VOLUME * 3 / 2, false, &[68796, 45864]),
+        (UNITY_VOLUME * 3 / 2, true, &[68796]),
+    ];
+    together(async {
+        let mut all: Vec<Pin<Box<dyn Future<Output = ()>>>> = vec![];
+        for (own, muted, ends) in cases {
+            let s = Session::ready(ON_SPEAKERS).await;
+            chosen(&s, own, muted);
+            s.audio.borrow_mut().asked.clear();
+            s.later().await;
+            assert_eq!(s.level(0), ends[0]);
+            let asked: std::collections::BTreeSet<_> =
+                s.audio.borrow_mut().asked.drain(..).collect();
+            s.end().await;
+            let troubles = [Silence, Late, Nonsense, PanicBefore, PanicAfter];
+            for (call, trouble) in asked
+                .iter()
+                .flat_map(|call| troubles.map(|trouble| (call, trouble)))
+                // What a write answers is not read.
+                .filter(|(call, trouble)| *trouble != Nonsense || !call[0].starts_with("set-"))
+            {
+                for passes in [1, 3] {
+                    let call = call.clone();
+                    all.push(Box::pin(async move {
+                        let what = format!("{own} {muted}: {call:?}, {trouble:?}, {passes} times");
+                        let s = Session::ready(ON_SPEAKERS).await;
+                        chosen(&s, own, muted);
+                        s.audio.borrow_mut().always = Some((call, trouble));
+                        for _ in 0..passes {
+                            s.service.retry_at.set(0.0);
+                            s.take(Event).await;
+                        }
+                        s.audio.borrow_mut().always = None;
+                        s.later().await;
+                        // Any other failure ends the filter: Steam then plays to the speakers as they are.
+                        let ended = !matches!(trouble, Silence | Late) && s.level(0) == 45864;
+                        assert!(
+                            ended || ends.contains(&s.level(0)),
+                            "{what}: {}",
+                            s.level(0)
+                        );
+                        let mute = s.audio.borrow().sinks[0]["mute"] == json!(true);
+                        assert!(ended || mute == muted, "{what}: muted {mute}");
+                        assert_eq!(s.audio.borrow().default, SPEAKER, "{what}");
+                        let own = s.audio.borrow_mut().sink(SINK_NAME)["volume"].clone();
+                        assert_eq!(own["front-left"]["value"], json!(UNITY_VOLUME), "{what}");
+                        s.end().await;
+                    }));
+                }
+            }
+        }
+        all
+    });
+}
+
+/// DeckyEQ chosen at half volume, and a pass that fails right after the speakers got theirs.
+async fn cut_short(s: &Session) {
+    chosen(s, UNITY_VOLUME / 2, false);
+    let unmute = ["set-sink-mute", SPEAKER, "0"].map(str::to_owned);
+    s.audio.borrow_mut().always = Some((unmute.to_vec(), Trouble::Silence));
+    s.service.owed.set(true);
+    s.service.watch_once().await.unwrap_err();
+    s.audio.borrow_mut().always = None;
+    assert_eq!(s.level(0), 22932);
+}
+
+#[test]
+fn a_volume_chosen_after_a_failed_pass_counts() {
+    local(async {
+        // DeckyEQ is lowered further in Steam: that is heard.
+        let s = Session::ready((&[ON], Event, same)).await;
+        let speakers = s.audio.borrow().sinks[0].clone();
+        cut_short(&s).await;
+        chosen(&s, UNITY_VOLUME / 4, false);
+        s.later().await;
+        assert_eq!(s.level(0), 22932 / 4);
+
+        // PipeWire restarted, with the speakers as they were or as they were left.
+        for restored in [true, false] {
+            s.audio.borrow_mut().sinks[0] = speakers.clone();
+            cut_short(&s).await;
+            s.audio.borrow_mut().gone = true;
+            if restored {
+                s.audio.borrow_mut().sinks[0] = speakers.clone();
+            }
+            s.later().await;
+            assert_eq!(s.level(0), 22932, "{restored}");
+        }
+
+        // Steam went back to the speakers: choosing DeckyEQ at the same volume again lowers them again.
+        s.audio.borrow_mut().sinks[0] = speakers.clone();
+        cut_short(&s).await;
+        s.audio.borrow_mut().default = SPEAKER.into();
+        s.later().await;
+        chosen(&s, UNITY_VOLUME / 2, false);
+        s.later().await;
+        assert_eq!(s.level(0), 22932 / 2);
+
+        // Another output gets the volume of DeckyEQ too, when Steam could not be handed to the speakers meanwhile.
+        s.audio.borrow_mut().sinks[0] = speakers;
+        cut_short(&s).await;
+        let speakers = ["set-default-sink", SPEAKER].map(str::to_owned);
+        s.audio.borrow_mut().always = Some((speakers.to_vec(), Trouble::Silence));
+        let output = json!({"target": HEADSET, "speakers_only": false});
+        assert_eq!(s.ask("output", output).await["ok"], json!(true));
+        assert_eq!((s.level(0), s.level(1)), (22932, 22932));
+        assert_eq!(s.audio.borrow().default, HEADSET);
+        s.end().await;
     });
 }

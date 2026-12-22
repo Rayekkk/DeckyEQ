@@ -13,6 +13,8 @@ All notable changes to DeckyEQ, newest first.
 
 - **Audio:** an internal error in the middle of a change no longer leaves the sound muted or half switched: the
   previous sound and settings come back.
+- **Audio:** choosing DeckyEQ in Steam while its own volume is not 100% no longer lowers the output twice, or more, when
+  an audio tool fails halfway.
 - **Settings:** what the installed version does not know in the settings file is kept when something changes.
 
 ## [2.0.0] - 2026-12-15

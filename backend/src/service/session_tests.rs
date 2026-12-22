@@ -47,12 +47,17 @@ pub(super) struct Audio {
     /// How often a tool was called, and what happens at which call.
     pub(super) calls: usize,
     pub(super) at: Option<(usize, Trouble)>,
+    /// What happens at every call with these arguments, which are kept in `asked`.
+    pub(super) always: Option<(Vec<String>, Trouble)>,
+    pub(super) asked: Vec<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Trouble {
     /// The tool does not answer.
     Silence,
+    /// It fails, yet did what it was asked to.
+    Late,
     /// It answers what cannot be used.
     Nonsense,
     /// A bug right before the call or right after it.
@@ -265,6 +270,8 @@ pub(super) fn open(prepare: impl FnOnce(&std::path::Path)) -> Session {
         scans: 0,
         calls: 0,
         at: None,
+        always: None,
+        asked: vec![],
     }));
     let runtime = Rc::new(runtime);
     let (weak, shared) = (Rc::downgrade(&runtime), audio.clone());
@@ -273,17 +280,24 @@ pub(super) fn open(prepare: impl FnOnce(&std::path::Path)) -> Session {
         let mut audio = shared.borrow_mut();
         let call = audio.calls;
         audio.calls += 1;
+        audio.asked.push(args.to_vec());
+        let always = audio.always.as_ref().filter(|(asked, _)| asked == args);
+        let always = always.map(|(_, trouble)| *trouble);
         let trouble = audio.at.filter(|(at, _)| *at == call).map(|(_, t)| t);
+        let trouble = trouble.or(always);
         match trouble {
             Some(Trouble::Silence) => return Err(no_answer("no answer")),
             Some(Trouble::Nonsense) => return Ok("nonsense".into()),
             Some(Trouble::PanicBefore) => panic!("{PRIVATE}"),
             Some(Trouble::Unplugged) => audio.sinks.retain(|s| s["name"] != SPEAKER),
             Some(Trouble::Headphones) => audio.sink(SPEAKER)["active_port"] = json!("headphones"),
-            Some(Trouble::PanicAfter) | None => {}
+            Some(Trouble::Late | Trouble::PanicAfter) | None => {}
         }
         let answer = answer(&mut audio, &runtime, tool, args);
         assert!(trouble != Some(Trouble::PanicAfter), "{PRIVATE}");
+        if trouble == Some(Trouble::Late) {
+            return Err(no_answer("no answer"));
+        }
         answer
     }));
     let service = Service::new(
@@ -399,7 +413,7 @@ impl Session {
             )
     }
 
-    fn level(&self, sink: usize) -> i64 {
+    pub(super) fn level(&self, sink: usize) -> i64 {
         self.audio.borrow().sinks[sink]["volume"]["front-left"]["value"]
             .as_i64()
             .unwrap()
