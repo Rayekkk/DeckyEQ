@@ -20,6 +20,8 @@ publish = false
 deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", branch = "next", version = "=0.5.0", features = ["update"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", default-features = false, features = ["rt", "sync", "time", "process", "io-util", "macros"] }
+# names.rs: which characters of a name show
+unicode-general-category = "1.1"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.30", default-features = false, features = ["fs", "process", "signal", "user"] }

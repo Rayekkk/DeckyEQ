@@ -17,8 +17,6 @@ mod pyjson;
 mod runtime;
 mod service;
 mod storage;
-#[rustfmt::skip]
-mod unicode_tables;
 
 use std::path::PathBuf;
 use std::rc::Rc;

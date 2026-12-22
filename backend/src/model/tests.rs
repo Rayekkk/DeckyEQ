@@ -381,9 +381,7 @@ fn a_name() -> impl Strategy<Value = String> {
         "[ぁ-ん一-龠🎧🔊]{1,64}",
         "\\PC{1,64}"
     ]
-    .prop_filter_map("a name that shows", |text| {
-        name(Some(&json!(text)), false).ok()
-    })
+    .prop_filter_map("a name that shows", |text| name(&text, false).ok())
 }
 
 /// A preset file of either version, and the names in it.
@@ -476,7 +474,7 @@ fn read_or_refused(text: &str) {
         Ok(presets) => {
             assert!((1..=MAX_PRESETS).contains(&presets.len()));
             for (title, eq) in presets {
-                assert_eq!(name(Some(&json!(title)), false).unwrap(), title);
+                assert_eq!(name(&title, false).unwrap(), title);
                 assert_eq!(validate_eq(Some(&eq), false).unwrap(), eq);
             }
         }

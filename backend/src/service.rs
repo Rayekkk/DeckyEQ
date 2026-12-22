@@ -23,7 +23,7 @@ use crate::model::{
     export_document, flat_eq, is_appid, is_eq, presets, selected_preset, switch_scope, validate_eq,
     validate_state,
 };
-use crate::names::{game_name, name};
+use crate::names::{folded, game_name, name};
 use crate::py;
 use crate::runtime::{Runtime, now, private, sleep};
 use crate::storage::{PresetFiles, Store};
@@ -568,7 +568,8 @@ impl Service {
             if !is_appid(&appid) {
                 return Ok(json!({"ok": false, "error": "Invalid game."}));
             }
-            let name = game_name(Some(title), false).unwrap_or_else(|_| format!("App {appid}"));
+            let name = game_name(title.as_str().unwrap_or_default(), false)
+                .unwrap_or_else(|_| format!("App {appid}"));
             Some(json!({"appid": appid, "name": name}))
         };
         if self.closed.get() {
@@ -993,12 +994,15 @@ impl Service {
             }
             "rename" => {
                 confirmed(state, payload)?;
-                let title = name(field("name"), false)?;
+                let title = name(
+                    field("name").and_then(Value::as_str).unwrap_or_default(),
+                    false,
+                )?;
                 let index = user_preset(state, "Built-in presets cannot be renamed.")?;
                 let id = state["presets"][index]["id"].clone();
-                let folded = py::casefold(&title);
+                let taken = folded(&title);
                 if presets(state).iter().any(|p| {
-                    py::casefold(p["name"].as_str().unwrap_or_default()) == folded && p["id"] != id
+                    folded(p["name"].as_str().unwrap_or_default()) == taken && p["id"] != id
                 }) {
                     return Err(eq_error("A preset already uses that name."));
                 }

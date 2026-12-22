@@ -7,63 +7,9 @@
 
 use serde_json::Value;
 
-use crate::unicode_tables::{BLANK_MARKS, CASEFOLD, CONTROL_FORMAT, DISGUISING, MARKS, SPACE};
-
-fn within(table: &[(u32, u32)], c: char) -> bool {
-    let c = c as u32;
-    table
-        .binary_search_by(|&(a, b)| {
-            if b < c {
-                std::cmp::Ordering::Less
-            } else if a > c {
-                std::cmp::Ordering::Greater
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        })
-        .is_ok()
-}
-
-/// `c.isspace()`.
-pub fn is_space(c: char) -> bool {
-    within(SPACE, c)
-}
-
-/// Category Cc, Cf, Co, Cn, Zl or Zp.
-pub fn hides(c: char) -> bool {
-    within(DISGUISING, c)
-}
-
-/// Category Cc or Cf.
-pub fn control_or_format(c: char) -> bool {
-    within(CONTROL_FORMAT, c)
-}
-
-/// Category Zs, Mn or Me.
-pub fn blank_mark(c: char) -> bool {
-    within(BLANK_MARKS, c)
-}
-
-/// Category Mn, Mc or Me.
-pub fn mark(c: char) -> bool {
-    within(MARKS, c)
-}
-
 /// `text.strip()`.
 pub fn strip(text: &str) -> &str {
-    text.trim_matches(is_space)
-}
-
-/// `text.casefold()`.
-pub fn casefold(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match CASEFOLD.binary_search_by_key(&(c as u32), |&(k, _)| k) {
-            Ok(i) => out.push_str(CASEFOLD[i].1),
-            Err(_) => out.push(c),
-        }
-    }
-    out
+    text.trim()
 }
 
 /// `text[:n]` (by characters, as Python counts).
@@ -279,7 +225,6 @@ mod tests {
     #[test]
     fn python_text_rules() {
         assert_eq!(strip("\u{3000} a b\u{85}\n"), "a b");
-        assert_eq!(casefold("Straße ΣΑΣ"), "strasse σασ");
         assert_eq!(head("żółw", 2), "żó");
         assert_eq!(tail("żółw", 2), "łw");
         assert_eq!(tail("ab", 5), "ab");
@@ -287,8 +232,6 @@ mod tests {
             splitlines("a\r\nb\rc\n\nd\u{2028}"),
             ["a", "b", "c", "", "d"]
         );
-        assert!(hides('\u{200b}') && hides('\u{e000}') && hides('\u{378}') && !hides('a'));
-        assert!(blank_mark('\u{301}') && blank_mark(' ') && !blank_mark('a'));
     }
 
     #[test]

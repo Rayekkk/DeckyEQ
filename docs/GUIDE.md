@@ -533,10 +533,11 @@ with 1.2.0 call by call (see its README).
 - `backend/src/graph.rs`: one fixed native PipeWire graph, named live controls and the headroom.
 - `backend/src/runtime.rs`: smart filter process ownership and verified control writes.
 - `backend/src/service.rs`: serialized transactions, rollback, monitoring and RPC state.
-- `backend/src/main.rs`: the RPC methods and the unprivileged lifecycle.
+- `backend/src/plugin.rs`: the start and the end of the plugin, never as root.
+- `backend/src/main.rs`: the RPC methods.
+- `backend/src/names.rs`: which preset and game names are taken, and the file name made from one.
 - `backend/src/pyjson.rs`, `backend/src/py.rs`: Python's JSON reading, rounding, sums and
-  text rules, so answers and files stay as 1.x wrote them (`scripts/unicode_tables.py`
-  writes the Unicode tables from Python's `unicodedata`).
+  text rules, so answers and files stay as 1.x wrote them.
 - `main.py`: DeckyKit-RS's shim, which runs the backend program on Decky Loader.
 - `src/controller.ts`: one frontend write queue retained across QAM remounts.
 - `src/App.tsx`: the panel's pages, preset management and the full-screen editor dialog.

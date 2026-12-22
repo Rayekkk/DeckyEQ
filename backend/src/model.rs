@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 use dk::Error;
 use serde_json::{Map, Value, json};
 
-use crate::names::{game_name, name};
+use crate::names::{folded, game_name, name};
 use crate::py;
 use crate::pyjson;
 
@@ -385,7 +385,7 @@ pub fn validate_state(value: &Value) -> Result<Value, Error> {
             return Err(eq_error("Duplicate preset identity."));
         }
         ids.push(id.clone());
-        let name = name(item.get("name"), true)?;
+        let name = name(item["name"].as_str().unwrap_or_default(), true)?;
         let eq = validate_eq(item.get("eq"), legacy)?;
         presets.push(json!({"id": id, "name": name, "eq": eq}));
     }
@@ -418,7 +418,7 @@ pub fn validate_state(value: &Value) -> Result<Value, Error> {
         if !is_appid(appid) || !item.is_object() {
             return Err(eq_error("Invalid game sound."));
         }
-        let name = game_name(item.get("name"), true)?;
+        let name = game_name(item["name"].as_str().unwrap_or_default(), true)?;
         let mut game = json!({"name": name});
         let Value::Object(sound) = sound(Some(item))? else {
             unreachable!()
@@ -509,13 +509,13 @@ pub fn create_preset(state: &mut Value, title: Option<&Value>, eq: &Value) -> Re
             "The preset library is full. Delete some presets first.",
         ));
     }
-    let title = name(title, false)?;
+    let title = name(title.and_then(Value::as_str).unwrap_or_default(), false)?;
     let used: Vec<String> = presets(state)
         .iter()
-        .map(|p| py::casefold(p["name"].as_str().unwrap_or_default()))
+        .map(|p| folded(p["name"].as_str().unwrap_or_default()))
         .collect();
     let (mut candidate, mut index) = (title.clone(), 2);
-    while used.contains(&py::casefold(&candidate)) {
+    while used.contains(&folded(&candidate)) {
         let suffix = format!(" ({index})");
         let room = name_length().saturating_sub(suffix.chars().count());
         candidate = format!("{}{suffix}", py::head(&title, room));
@@ -586,7 +586,7 @@ pub fn decode_import(text: &str) -> Result<Vec<(String, Value)>, Error> {
         if !item.is_object() {
             return Err(eq_error("Invalid preset entry."));
         }
-        let name = name(item.get("name"), false)?;
+        let name = name(item["name"].as_str().unwrap_or_default(), false)?;
         output.push((name, validate_eq(item.get("eq"), legacy)?));
     }
     Ok(output)

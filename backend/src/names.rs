@@ -5,80 +5,97 @@
 //! The names people give presets and Steam gives games: which ones are taken, and the file name made from one.
 
 use dk::Error;
-use serde_json::Value;
+use unicode_general_category::{GeneralCategory as Category, get_general_category as category};
 
 use crate::model::{eq_error, name_length};
-use crate::py;
 
 // drawn as nothing
 const BLANKS: [char; 5] = ['\u{115f}', '\u{1160}', '\u{3164}', '\u{ffa0}', '\u{2800}'];
 const ZWJ: char = '\u{200d}';
 
-/// `disguising(value, i)`: a control, invisible/bidi formatting, private-use, unassigned or line-break character at
-/// `chars[i]`, which can disguise a name as another or break the layout; a ZWJ between two drawn characters is fine.
+/// Control, invisible or bidi formatting, private-use, unassigned and line-break characters: they can disguise a name
+/// as another or break the layout.
+fn hides(c: char) -> bool {
+    control_or_format(c)
+        || matches!(
+            category(c),
+            Category::PrivateUse
+                | Category::Unassigned
+                | Category::LineSeparator
+                | Category::ParagraphSeparator
+        )
+}
+
+fn control_or_format(c: char) -> bool {
+    matches!(category(c), Category::Control | Category::Format)
+}
+
+/// A character that joins the one before it.
+fn mark(c: char) -> bool {
+    matches!(
+        category(c),
+        Category::NonspacingMark | Category::SpacingMark | Category::EnclosingMark
+    )
+}
+
+/// Whether `chars[i]` hides something; a ZWJ between two drawn characters is fine.
 fn disguising(chars: &[char], i: usize) -> bool {
     let drawn = |j: Option<usize>| {
         j.and_then(|j| chars.get(j))
-            .is_some_and(|&c| !py::is_space(c) && !py::control_or_format(c))
+            .is_some_and(|&c| !c.is_whitespace() && !control_or_format(c))
     };
-    py::hides(chars[i]) && !(chars[i] == ZWJ && drawn(i.checked_sub(1)) && drawn(Some(i + 1)))
+    hides(chars[i]) && !(chars[i] == ZWJ && drawn(i.checked_sub(1)) && drawn(Some(i + 1)))
 }
 
-/// `name(value, stored)`: a preset name. New names also refuse disguising characters and names that draw as nothing;
-/// names already saved keep loading.
-pub fn name(value: Option<&Value>, stored: bool) -> Result<String, Error> {
-    let refuse = || {
-        eq_error(format!(
-            "Preset names must contain 1–{} printable characters.",
-            name_length()
-        ))
-    };
-    let Some(Value::String(text)) = value else {
-        return Err(refuse());
-    };
+/// Whether nothing of the text would show.
+fn blank(chars: &[char]) -> bool {
+    chars.iter().all(|&c| {
+        c.is_whitespace()
+            || BLANKS.contains(&c)
+            || matches!(
+                category(c),
+                Category::NonspacingMark | Category::EnclosingMark
+            )
+    })
+}
+
+/// A preset name without the spaces around it. New names also refuse disguising characters and names that draw as
+/// nothing; names already saved keep loading.
+pub fn name(text: &str, stored: bool) -> Result<String, Error> {
+    let trimmed = text.trim();
     let chars: Vec<char> = text.chars().collect();
-    let length = py::strip(text).chars().count();
-    if !(1..=name_length()).contains(&length)
-        || chars
-            .iter()
-            .any(|&c| (c as u32) < 32 || (c as u32 == 127 && !stored))
-        || !stored
-            && ((0..chars.len()).any(|i| disguising(&chars, i))
-                || chars
-                    .iter()
-                    .all(|&c| py::is_space(c) || BLANKS.contains(&c) || py::blank_mark(c)))
-    {
-        return Err(refuse());
+    let fits = (1..=name_length()).contains(&trimmed.chars().count());
+    let plain = chars.iter().all(|&c| c >= ' ');
+    let shows = || !(0..chars.len()).any(|i| disguising(&chars, i)) && !blank(&chars);
+    if fits && plain && (stored || shows()) {
+        return Ok(trimmed.to_owned());
     }
-    Ok(py::strip(text).to_owned())
+    Err(eq_error(format!(
+        "Preset names must contain 1–{} printable characters.",
+        name_length()
+    )))
 }
 
-fn forbidden(c: char) -> bool {
-    (c as u32) < 32 || c as u32 == 127
+/// How names are compared, so two presets never differ only in case.
+pub fn folded(name: &str) -> String {
+    name.to_lowercase()
 }
 
-/// `game_name(value, stored)`: Steam's title, cleaned like a preset name rather than refused; saved names keep loading.
-pub fn game_name(value: Option<&Value>, stored: bool) -> Result<String, Error> {
-    let invalid = || eq_error("Invalid game name.");
-    let Some(Value::String(text)) = value else {
-        return Err(invalid());
-    };
+/// Steam's title, cleaned like a preset name rather than refused; saved names keep loading.
+pub fn game_name(text: &str, stored: bool) -> Result<String, Error> {
     let chars: Vec<char> = text.chars().collect();
-    if chars.len() > 128 || chars.iter().any(|&c| forbidden(c)) {
-        return Err(invalid());
-    }
     let cleaned: String = match stored {
-        true => text.clone(),
+        true => text.to_owned(),
         false => (0..chars.len())
             .filter(|&i| !disguising(&chars, i))
             .map(|i| chars[i])
             .collect(),
     };
-    let stripped = py::strip(&cleaned);
-    if stripped.is_empty() {
-        return Err(invalid());
+    let title = cleaned.trim();
+    if chars.len() > 128 || chars.iter().any(char::is_ascii_control) || title.is_empty() {
+        return Err(eq_error("Invalid game name."));
     }
-    Ok(stripped.to_owned())
+    Ok(title.to_owned())
 }
 
 /// A file name from a preset name: letters, digits, emoji and other safe characters kept; each run of spaces and
@@ -90,13 +107,13 @@ pub fn game_name(value: Option<&Value>, stored: bool) -> Result<String, Error> {
 pub fn slug(title: &str) -> String {
     // ZWJ joins emoji (👨‍👩‍👧); other format characters (bidi overrides) could disguise the name.
     let unsafe_char = |c: char| {
-        "/\\:*?\"<>|".contains(c) || py::is_space(c) || (py::control_or_format(c) && c != ZWJ)
+        "/\\:*?\"<>|".contains(c) || c.is_whitespace() || (control_or_format(c) && c != ZWJ)
     };
     let mut out: Vec<char> = vec![];
     let mut run = false;
     for c in title.chars() {
         if !unsafe_char(c) {
-            if c == ZWJ || !py::hides(c) {
+            if c == ZWJ || !hides(c) {
                 out.push(c);
                 run = false;
             }
@@ -133,7 +150,7 @@ pub fn slug(title: &str) -> String {
 
 /// A character drawn on its own: not our `-`, a joiner or a mark.
 fn base(c: char) -> bool {
-    c != '-' && c != ZWJ && !py::mark(c)
+    c != '-' && c != ZWJ && !mark(c)
 }
 
 /// The characters with each mark (variation selectors too) kept only after the character it belongs to, and each
@@ -141,10 +158,10 @@ fn base(c: char) -> bool {
 fn attached(chars: &[char]) -> Vec<char> {
     let mut out: Vec<char> = vec![];
     for (i, &c) in chars.iter().enumerate() {
-        let after = out.last().is_some_and(|&p| base(p) || py::mark(p));
+        let after = out.last().is_some_and(|&p| base(p) || mark(p));
         let keep = match c {
             ZWJ => after && chars.get(i + 1).is_some_and(|&n| base(n)),
-            c if py::mark(c) => after,
+            c if mark(c) => after,
             _ => true,
         };
         if keep {
@@ -159,7 +176,7 @@ fn attached(chars: &[char]) -> Vec<char> {
 /// shortcut: Hangul jamo sequences and emoji tag sequences are not kept together, when names in those need it.
 fn cut(chars: &[char], n: usize) -> usize {
     let regional = |c: char| ('\u{1f1e6}'..='\u{1f1ff}').contains(&c);
-    let joins = |c: char| c == ZWJ || py::mark(c) || ('\u{1f3fb}'..='\u{1f3ff}').contains(&c);
+    let joins = |c: char| c == ZWJ || mark(c) || ('\u{1f3fb}'..='\u{1f3ff}').contains(&c);
     let boundary = |k: usize| {
         let (a, b) = (chars[k - 1], chars[k]);
         if joins(b) || a == ZWJ {
