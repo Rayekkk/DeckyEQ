@@ -17,6 +17,8 @@ All notable changes to DeckyEQ, newest first.
   previous sound and settings come back.
 - **Audio:** choosing DeckyEQ in Steam while its own volume is not 100% no longer lowers the output twice, or more, when
   an audio tool fails halfway.
+- **Audio:** when Steam plays to DeckyEQ itself, turning EQ off, changing its output, plugging in headphones or
+  reloading the plugin no longer makes the sound louder or unmutes it: the output takes over DeckyEQ's volume.
 - **Settings:** entries the installed version does not know are kept when something changes: beside the settings, in a
   preset and in a game's sound.
 

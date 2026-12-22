@@ -50,6 +50,8 @@ pub(super) struct Audio {
     /// What happens at every call with these arguments, which are kept in `asked`.
     pub(super) always: Vec<(Vec<String>, Trouble)>,
     pub(super) asked: Vec<Vec<String>>,
+    /// The loudest that Steam was heard after any call.
+    pub(super) loudest: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,6 +84,27 @@ impl Audio {
     pub(super) fn sink(&mut self, name: &str) -> &mut Value {
         let sinks = self.sinks.iter_mut().chain([&mut self.own]);
         sinks.into_iter().find(|s| s["name"] == name).unwrap()
+    }
+
+    /// How loud Steam is: DeckyEQ's own volume counts for whatever plays through it, also by way of its output.
+    pub(super) fn heard(&self, runtime: &Runtime) -> i64 {
+        let live = runtime.has_process() && runtime.returncode().is_none();
+        let target = runtime.target().filter(|_| live);
+        let through = self.default == SINK_NAME || target.as_ref() == Some(&self.default);
+        let output = match self.default == SINK_NAME {
+            true => target.as_deref().unwrap_or(SPEAKER), // Without DeckyEQ the session goes there itself.
+            false => &self.default,
+        };
+        let volume = |sink: &Value| match sink["mute"] == json!(true) {
+            true => 0,
+            false => sink["volume"]["front-left"]["value"].as_i64().unwrap(),
+        };
+        let output = self.sinks.iter().find(|s| s["name"] == output);
+        let output = output.map_or(0, volume);
+        match live && through {
+            true => output * volume(&self.own) / UNITY_VOLUME,
+            false => output,
+        }
     }
 }
 
@@ -272,6 +295,7 @@ pub(super) fn open(prepare: impl FnOnce(&std::path::Path)) -> Session {
         at: None,
         always: vec![],
         asked: vec![],
+        loudest: 0,
     }));
     let runtime = Rc::new(runtime);
     let (weak, shared) = (Rc::downgrade(&runtime), audio.clone());
@@ -294,6 +318,7 @@ pub(super) fn open(prepare: impl FnOnce(&std::path::Path)) -> Session {
             Some(Trouble::Late | Trouble::PanicAfter) | None => {}
         }
         let answer = answer(&mut audio, &runtime, tool, args);
+        audio.loudest = audio.loudest.max(audio.heard(&runtime));
         assert!(trouble != Some(Trouble::PanicAfter), "{PRIVATE}");
         if trouble == Some(Trouble::Late) {
             return Err(no_answer("no answer"));

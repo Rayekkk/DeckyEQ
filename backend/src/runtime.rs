@@ -52,7 +52,7 @@ const START_POLL_SECONDS: f64 = 0.12;
 const TERMINATE_SECONDS: f64 = 3.0;
 /// A listed DeckyEQ sink may be our last filter or a copy Decky is unloading (killed after ~5 s).
 const STALE_SINK_SECONDS: f64 = 6.0;
-/// Each pactl call that hands Steam's output back while the plugin is unloading.
+/// Each step that hands Steam's output back while the plugin is unloading.
 const HANDOFF_SECONDS: f64 = 1.0;
 /// Lets the last neutral write reach the audio before the filter ends.
 const SETTLE_SECONDS: f64 = 0.05;
@@ -813,34 +813,10 @@ impl Runtime {
     /// streams straight to the output, as after a crash.
     pub async fn abandon(&self) {
         self.closing.set(true);
-        let target = self.st.borrow().target.clone();
-        if let (Some(target), true, Some(pactl)) = (
-            target.filter(|t| !t.is_empty()),
-            self.supported,
-            self.tool("pactl"),
-        ) {
-            // Like stop(): Steam's output goes back to the filter's own output, not to any fallback; bounded.
-            let pactl = |args: Vec<String>| {
-                let mut argv = vec![pactl.to_string_lossy().into_owned()];
-                argv.extend(args);
-                let options = dk::process::Options {
-                    env: Some(self.env.borrow().clone()),
-                    check: true,
-                    ..Default::default()
-                };
-                async move {
-                    dk::process::run(&argv, Duration::from_secs_f64(HANDOFF_SECONDS), options)
-                        .await
-                        .map(|o| o.stdout_text())
-                }
-            };
-            if let Ok(default) = pactl(vec!["get-default-sink".into()]).await
-                && default.trim() == SINK_NAME
-            {
-                let _ = pactl(vec!["set-default-sink".into(), target]).await;
-            }
-            self.st.borrow_mut().target = None; // Once: Decky unloads again for _uninstall, within the same ~5 s.
-        }
+        // Bounded: Decky kills the plugin about 5 s after it asks it to end.
+        self.hand_back(Duration::from_secs_f64(HANDOFF_SECONDS))
+            .await;
+        self.st.borrow_mut().target = None; // Once: Decky unloads again for _uninstall, within the same ~5 s.
         let process = self.process.borrow().clone();
         if let Some(process) = process
             && exited(&process.child).is_none()
@@ -923,6 +899,9 @@ impl Runtime {
         let mut args = vec!["set-sink-volume".to_owned(), target.to_owned()];
         args.extend(level.values.iter().map(i64::to_string));
         self.run("pactl", &args).await?;
+        if target == SINK_NAME {
+            self.st.borrow_mut().handed.clear(); // From here on a volume of the filter is a new choice.
+        }
         if !level.mute {
             self.run_args("pactl", &["set-sink-mute", target, "0"])
                 .await?;
@@ -931,8 +910,9 @@ impl Runtime {
     }
 
     /// Keeps Steam's volume the output's alone. Choosing DeckyEQ hands Steam to the output with the
-    /// volume that was heard (EQ still applies there), and the filter's own volume stays at 100%.
-    pub async fn one_volume(&self) -> Result<(), Error> {
+    /// volume that was heard (EQ still applies there), and the filter's own volume stays at 100%. `ending`: the filter
+    /// is about to stop.
+    pub async fn one_volume(&self, ending: bool) -> Result<(), Error> {
         let (own, output) = {
             let st = self.st.borrow();
             match (&st.own_sink, &st.target_sink) {
@@ -940,7 +920,7 @@ impl Runtime {
                 _ => return Ok(()),
             }
         };
-        if !self.running() {
+        if !ending && !self.running() {
             return Ok(());
         }
         let (own, output) = (sink_level(&own)?, sink_level(&output)?);
@@ -982,13 +962,17 @@ impl Runtime {
             if factor > 1.0 && !own.mute {
                 writes.reverse();
             }
+            // A filter that ends is reset last: if Steam does not leave it, the next output gets its volume.
+            let last = writes.pop_if(|(name, _)| ending && name == SINK_NAME);
             for (name, level) in &writes {
                 self.put_level(name, level).await?;
             }
-            self.st.borrow_mut().handed.clear(); // From here on a volume of the filter is a new choice.
             self.run_args("pactl", &["set-default-sink", &target])
                 .await?;
             self.st.borrow_mut().default = target;
+            if let Some((name, level)) = &last {
+                self.put_level(name, level).await?;
+            }
         } else {
             self.st.borrow_mut().handed.clear();
             if own != unity {
@@ -996,6 +980,39 @@ impl Runtime {
             }
         }
         Ok(())
+    }
+
+    /// If Steam's output is the filter itself, which ends: hands it to the filter's own output, not to any fallback, and
+    /// as loud as it was heard. Best effort; `limit` is for each step.
+    async fn hand_back(&self, limit: Duration) {
+        let target = self.st.borrow().target.clone().filter(|t| !t.is_empty());
+        let (Some(target), true) = (target, self.supported) else {
+            return;
+        };
+        let pactl = async |args: &[&str]| {
+            let answer = tokio::time::timeout(limit, self.run_args("pactl", args)).await;
+            answer.unwrap_or_else(|_| Err(no_answer(UNREACHABLE)))
+        };
+        // Asked twice, like the steps below: one hiccup must not make the sound louder.
+        let default = match pactl(&["get-default-sink"]).await {
+            Err(_) => pactl(&["get-default-sink"]).await,
+            answer => answer,
+        };
+        if !default.is_ok_and(|name| name.trim() == SINK_NAME) {
+            return;
+        }
+        self.st.borrow_mut().default = SINK_NAME.into();
+        let _ = tokio::time::timeout(limit, async {
+            for _ in 0..2 {
+                if self.scan().await.is_ok() && self.one_volume(true).await.is_ok() {
+                    break;
+                }
+            }
+        })
+        .await;
+        if self.default() == SINK_NAME {
+            let _ = pactl(&["set-default-sink", &target]).await;
+        }
     }
 
     async fn set_level(&self, target: &str, level: &Level) -> Result<(), Error> {
@@ -1474,15 +1491,7 @@ impl Runtime {
                 let _ = self.set(id, &silent).await;
             }
         }
-        let target = self.st.borrow().target.clone().filter(|t| !t.is_empty());
-        if let (Some(target), true) = (target, self.supported) {
-            // If Steam's output is the filter itself, hand it to the filter's own output first.
-            if let Ok(default) = self.run_args("pactl", &["get-default-sink"]).await
-                && default.trim() == SINK_NAME
-            {
-                let _ = self.run_args("pactl", &["set-default-sink", &target]).await;
-            }
-        }
+        self.hand_back(Duration::MAX).await; // Each call has its own limit.
         if self.running() && !mute {
             // Back to neutral first, so playing on without the filter sounds the same. Best effort.
             if self.write(&neutral(), false).await.is_ok() {

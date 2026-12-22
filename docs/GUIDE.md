@@ -469,8 +469,9 @@ they end with the plugin even if Decky is killed.
 
 Steam's output choice is never overridden, with one exception: if Steam plays to the
 **DeckyEQ** node itself, stopping or unloading hands Steam's output back to the selected
-output instead of leaving it to WirePlumber. Unplugging the target, also while the
-filter is starting, waits for it; reconnecting it resumes with the saved settings.
+output instead of leaving it to WirePlumber, with the volume and mute that were heard.
+Unplugging the target, also while the filter is starting, waits for it; reconnecting it
+resumes with the saved settings.
 
 Turning **Enable EQ** off or unloading the plugin only terminates the owned filter
 process, while keeping the preset library.

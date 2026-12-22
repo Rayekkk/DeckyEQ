@@ -546,7 +546,7 @@ impl Service {
             }
             other => other?,
         }
-        runtime.one_volume().await?;
+        runtime.one_volume(false).await?;
         // Playback that Steam sends elsewhere does not pass the filter, so "standby" describes Steam's output.
         let playing = data.target == default || default == SINK_NAME;
         let description = &output.description;

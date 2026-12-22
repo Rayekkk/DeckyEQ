@@ -27,6 +27,8 @@ use Step::{Act, Event, Game};
 
 /// What was done before, the request, and what happened outside right before it.
 type Attempt = (&'static [Step], Step, fn(&mut Audio));
+/// How the filter ends, and what happened outside right before it. None: Decky unloads the plugin.
+type Ending = (Option<Step>, fn(&mut Audio));
 
 const ON: Step = Act("enable", |_| json!({"enabled": true}));
 const OFF: Step = Act("enable", |_| json!({"enabled": false}));
@@ -559,8 +561,8 @@ fn the_volume_heard_moves_to_the_output_once_whatever_fails() {
                         }
                         s.audio.borrow_mut().always.clear();
                         s.later().await;
-                        // Any other failure ends the filter: Steam then plays to the speakers as they are.
-                        let ended = !matches!(trouble, Silence | Late) && s.level(0) == 45864;
+                        // An answer that stays useless ends the filter with no volume known to hand over.
+                        let ended = trouble == Nonsense && s.level(0) == 45864;
                         assert!(
                             ended || ends.contains(&s.level(0)),
                             "{what}: {}",
@@ -571,6 +573,105 @@ fn the_volume_heard_moves_to_the_output_once_whatever_fails() {
                         assert_eq!(s.audio.borrow().default, SPEAKER, "{what}");
                         let own = s.audio.borrow_mut().sink(SINK_NAME)["volume"].clone();
                         assert_eq!(own["front-left"]["value"], json!(UNITY_VOLUME), "{what}");
+                        s.end().await;
+                    }));
+                }
+            }
+        }
+        all
+    });
+}
+
+#[test]
+fn a_filter_that_ends_never_makes_the_sound_louder_whatever_fails_once() {
+    use Trouble::{Late, Nonsense, PanicAfter, PanicBefore, Silence};
+    const HEADSET_NEXT: Step = Act(
+        "output",
+        |_| json!({"target": HEADSET, "speakers_only": false}),
+    );
+    // DeckyEQ was chosen in Steam, and the filter ends before the monitor saw it.
+    let ways: [Ending; 4] = [
+        (Some(OFF), same),
+        (Some(HEADSET_NEXT), same),
+        (Some(Event), headphones),
+        (None, same),
+    ];
+    let end = async |s: &Session, step: Option<Step>| match step {
+        Some(step) => drop(s.take(step).await),
+        None => {
+            s.service.abandon().await;
+            s.until("ended", || s.service.runtime.returncode().is_some())
+                .await;
+        }
+    };
+    let volumes = [UNITY_VOLUME / 2, UNITY_VOLUME * 3 / 2]
+        .into_iter()
+        .flat_map(|own| [(own, false), (own, true)]);
+    together(async {
+        let mut all: Vec<Pin<Box<dyn Future<Output = ()>>>> = vec![];
+        for ((own, muted), (step, before)) in
+            volumes.flat_map(|volume| ways.map(|way| (volume, way)))
+        {
+            let ready = async move || {
+                let s = Session::ready((&[SPEAKERS, ON], Event, before)).await;
+                chosen(&s, own, muted);
+                let runtime = &s.service.runtime;
+                let heard = s.audio.borrow().heard(runtime);
+                let mut audio = s.audio.borrow_mut();
+                audio.asked.clear();
+                audio.loudest = 0;
+                drop(audio);
+                (s, heard)
+            };
+            let what = format!("{own} {muted}: {step:?}");
+            let (s, heard) = ready().await;
+            assert_eq!(heard, if muted { 0 } else { 45864 * own / UNITY_VOLUME });
+            end(&s, step).await;
+            assert!(
+                !muted || s.audio.borrow().sinks[0]["mute"] == json!(true),
+                "{what}"
+            );
+            assert_eq!(s.level(0), 45864 * own / UNITY_VOLUME, "{what}");
+            assert_eq!(s.audio.borrow().default, SPEAKER, "{what}");
+            let loudest = s.audio.borrow().loudest;
+            assert!(loudest <= heard, "{what}: {loudest}");
+            assert_eq!(s.audio.borrow().heard(&s.service.runtime), heard, "{what}");
+            let asked = std::mem::take(&mut s.audio.borrow_mut().asked);
+            s.end().await;
+            // A bug in the middle of the last stop kills the filter at once, and nothing starts it again.
+            let last_stop = match step {
+                Some(Event) => asked
+                    .iter()
+                    .position(|args| args.first().is_some_and(|a| a == "set-param")),
+                Some(_) => None,
+                None => Some(0),
+            };
+            for (call, args) in asked.into_iter().enumerate() {
+                for trouble in [Silence, Late, Nonsense, PanicBefore, PanicAfter] {
+                    let panics = matches!(trouble, PanicBefore | PanicAfter);
+                    // What a write answers is not read, and any answer may be the name of an output.
+                    let unread =
+                        |arg: &String| arg.starts_with("set-") || arg == "get-default-sink";
+                    let read = !args.first().is_some_and(unread);
+                    if trouble == Nonsense && !read
+                        || panics && last_stop.is_some_and(|stop| call >= stop)
+                    {
+                        continue;
+                    }
+                    let what = format!("{what}, {trouble:?} at {args:?}");
+                    all.push(Box::pin(async move {
+                        let (s, heard) = ready().await;
+                        let at = s.audio.borrow().calls + call;
+                        s.audio.borrow_mut().at = Some((at, trouble));
+                        end(&s, step).await;
+                        if step.is_some() {
+                            s.later().await;
+                        }
+                        let after = s.audio.borrow().heard(&s.service.runtime);
+                        let loudest = s.audio.borrow().loudest;
+                        assert!(after <= heard, "{what}: {after} after {heard}");
+                        // A bug in the middle of the end itself takes the filter along before its volume is moved.
+                        assert!(panics || loudest <= heard, "{what}: {loudest}");
                         s.end().await;
                     }));
                 }
@@ -632,6 +733,18 @@ fn a_volume_chosen_after_a_failed_pass_counts() {
         s.audio.borrow_mut().sinks[0] = speakers.clone();
         chosen(&s, UNITY_VOLUME / 2, false);
         silent(&s, [&["set-default-sink", SPEAKER]]);
+        s.service.owed.set(true);
+        s.service.watch_once().await.unwrap_err();
+        s.audio.borrow_mut().always.clear();
+        assert_eq!(s.level(0), 22932);
+        chosen(&s, UNITY_VOLUME / 2, false);
+        s.later().await;
+        assert_eq!(s.level(0), 22932 / 2);
+
+        // And when DeckyEQ is back at 100%, but not unmuted.
+        s.audio.borrow_mut().sinks[0] = speakers.clone();
+        chosen(&s, UNITY_VOLUME / 2, false);
+        silent(&s, [&["set-sink-mute", SINK_NAME, "0"]]);
         s.service.owed.set(true);
         s.service.watch_once().await.unwrap_err();
         s.audio.borrow_mut().always.clear();
