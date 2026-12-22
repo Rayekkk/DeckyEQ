@@ -2,6 +2,19 @@
 
 All notable changes to DeckyEQ, newest first.
 
+## [Unreleased]
+
+### 🔧 Changed
+
+- **Panel:** the message of an unexpected error no longer names an internal error type, also as the reason EQ paused.
+- **Presets:** importing a file that is not valid JSON names the problem and its line and column in new words.
+
+### 🐛 Fixed
+
+- **Audio:** an internal error in the middle of a change no longer leaves the sound muted or half switched: the
+  previous sound and settings come back.
+- **Settings:** what the installed version does not know in the settings file is kept when something changes.
+
 ## [2.0.0] - 2026-12-15
 
 ### ✨ Added
