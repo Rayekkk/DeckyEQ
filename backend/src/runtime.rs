@@ -2,7 +2,7 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
-//! Unprivileged PipeWire filter lifecycle and live control readback (DeckyEQ 1.x `deckyeq/runtime.py`).
+//! Unprivileged PipeWire filter lifecycle and live control readback.
 //!
 //! The equalizer is a WirePlumber smart filter placed in front of one output. WirePlumber links whatever plays to that
 //! output through it, so DeckyEQ never moves streams or changes the volume heard (`one_volume` only keeps Steam off the
@@ -20,7 +20,8 @@ use std::time::Duration;
 
 use dk::Error;
 use dk::process::Env;
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
@@ -30,9 +31,8 @@ use crate::graph::{
     self, Controls, LEGACY_SINK_NAME, LEVEL, MUTED, PLAYBACK_NAME, SINK_NAME, control_payload,
     controls, filter_config, neutral, read_controls, same_controls,
 };
-use crate::model::flat_eq;
+use crate::model::EqSettings;
 use crate::storage::{atomic_json, safe_directory, scratch_json};
-use crate::{py, pyjson};
 
 pub const TOOLS: [&str; 4] = ["pipewire", "pw-cli", "pw-dump", "pactl"];
 /// PulseAudio's native 100% volume, independent of locale.
@@ -59,7 +59,7 @@ const SETTLE_SECONDS: f64 = 0.05;
 const BASELINE_SECONDS: f64 = 15.0;
 /// Legacy volume restores kept for absent devices/ports; the oldest are dropped.
 const MAX_PENDING: usize = 8;
-/// asyncio's StreamReader limit: a longer line from the event monitor is an error (ValueError in Python).
+/// A longer line from the event monitor ends the subscription.
 const LINE_LIMIT: usize = 65536;
 const UNREACHABLE: &str = "Could not communicate with the desktop audio service.";
 /// The native audio stage in the plugin's folder, for this processor.
@@ -70,7 +70,7 @@ pub const STAGE: &str = if cfg!(target_arch = "aarch64") {
 };
 const INVALID_DATA: &str = "The audio service returned invalid data.";
 
-/// `time.monotonic()`: seconds, offset so that "never" (`-inf`) and "60 s ago at start" compare as on a running system.
+/// Seconds of a steady clock, offset so that "never" (`-inf`) and "60 s ago at start" compare as on a running system.
 pub fn now() -> f64 {
     static START: std::sync::LazyLock<std::time::Instant> =
         std::sync::LazyLock::new(std::time::Instant::now);
@@ -107,50 +107,59 @@ fn get<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
     value.as_object().and_then(|m| m.get(key))
 }
 
-/// `active_port(sink)`.
-fn active_port(sink: &Value) -> String {
-    let port = get(sink, "active_port").filter(|p| py::truthy(p));
-    let port = match port {
-        Some(Value::Object(p)) => p.get("name").cloned().unwrap_or(json!("")),
-        Some(other) => other.clone(),
-        None => json!(""),
-    };
-    port.as_str().unwrap_or_default().to_owned()
+/// The name of the sink's active port, "" without one. pactl gives the name or an object with it.
+fn active_port(sink: &Value) -> &str {
+    let port = get(sink, "active_port");
+    port.and_then(|p| get(p, "name").or(Some(p)))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
 }
 
-/// `normalize_sinks(items)`: real outputs only (not ours, not EasyEffects or other virtual processors).
-pub fn normalize_sinks(items: &Value) -> Result<Vec<Value>, Error> {
-    let items = match items {
-        Value::Array(items) if items.len() <= 512 => items,
-        _ => return Err(Error::refusal("Invalid audio output list.")),
-    };
-    let mut result = vec![];
-    for sink in items.iter().filter(|s| s.is_object()) {
-        let name = match get(sink, "name") {
-            None => "",
-            Some(Value::String(name)) => name.as_str(),
-            Some(_) => continue,
-        };
-        if name == SINK_NAME || name == LEGACY_SINK_NAME {
-            continue;
-        }
-        if !["alsa_output.", "bluez_output.", "bluez_sink."]
-            .iter()
-            .any(|p| name.starts_with(p))
-        {
-            continue;
+/// Text at most `n` characters long, from its start.
+fn head(text: &str, n: usize) -> &str {
+    text.char_indices().nth(n).map_or(text, |(i, _)| &text[..i])
+}
+
+/// Text at most `n` characters long, from its end.
+pub fn tail(text: &str, n: usize) -> &str {
+    let from = text.char_indices().rev().nth(n.saturating_sub(1));
+    from.map_or(text, |(i, _)| &text[i..])
+}
+
+/// An audio output, as the panel lists it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Output {
+    pub name: String,
+    pub description: String,
+    pub port: String,
+    pub speaker: bool,
+}
+
+/// Real outputs only (not ours, not EasyEffects or other virtual processors).
+fn normalize_sinks(items: &Value) -> Result<Vec<Output>, Error> {
+    let items = items
+        .as_array()
+        .filter(|items| items.len() <= 512)
+        .ok_or_else(|| Error::refusal("Invalid audio output list."))?;
+    let outputs = items.iter().filter_map(|sink| {
+        let name = get(sink, "name")?.as_str()?;
+        let real = ["alsa_output.", "bluez_output.", "bluez_sink."];
+        if !real.iter().any(|prefix| name.starts_with(prefix)) {
+            return None;
         }
         let port = active_port(sink);
-        let speaker = port.to_lowercase().contains("speaker") && !name.starts_with("bluez");
-        let description = match get(sink, "description").filter(|d| py::truthy(d)) {
-            Some(d) => py::str_of(d),
-            None => name.to_owned(),
-        };
-        result.push(
-            json!({"name": name, "description": description, "port": port, "speaker": speaker}),
-        );
-    }
-    Ok(result)
+        let description = get(sink, "description").and_then(Value::as_str);
+        Some(Output {
+            name: name.to_owned(),
+            description: description
+                .filter(|d| !d.is_empty())
+                .unwrap_or(name)
+                .to_owned(),
+            port: port.to_owned(),
+            speaker: port.to_lowercase().contains("speaker") && !name.starts_with("bluez"),
+        })
+    });
+    Ok(outputs.collect())
 }
 
 /// A suspended filter keeps reporting the Props it last processed with, but keeps later writes.
@@ -165,77 +174,145 @@ pub struct Level {
     pub mute: bool,
 }
 
-/// `checked_level(value)`.
-fn checked_level(values: Option<&Value>, mute: Option<&Value>) -> Result<Level, Error> {
-    let Some(Value::Bool(mute)) = mute else {
-        return Err(Error::refusal(
-            "The audio output returned an invalid volume.",
-        ));
-    };
-    let invalid = || Error::refusal("The audio output returned invalid channel volumes.");
-    let list = values
-        .and_then(Value::as_array)
-        .filter(|l| (1..=32).contains(&l.len()))
-        .ok_or_else(invalid)?;
-    let values = list
-        .iter()
-        .map(|v| {
-            v.as_i64()
-                .filter(|n| py::is_int(v) && (0..=10 * UNITY_VOLUME).contains(n))
-        })
-        .collect::<Option<Vec<i64>>>()
-        .ok_or_else(invalid)?;
-    Ok(Level {
-        values,
-        mute: *mute,
-    })
+/// Volumes as numbers of PulseAudio, one for each of 1 to 32 channels.
+fn checked_level(values: &[Option<i64>], mute: Option<&Value>) -> Result<Level, Error> {
+    let mute = mute
+        .and_then(Value::as_bool)
+        .ok_or_else(|| Error::refusal("The audio output returned an invalid volume."))?;
+    let volume = |v: &Option<i64>| v.filter(|n| (0..=10 * UNITY_VOLUME).contains(n));
+    let values: Option<Vec<i64>> = values.iter().map(volume).collect();
+    let values = values
+        .filter(|values| (1..=32).contains(&values.len()))
+        .ok_or_else(invalid_volumes)?;
+    Ok(Level { values, mute })
 }
 
-fn level_json(level: &Level) -> Value {
-    json!({"values": level.values, "mute": level.mute})
+fn invalid_volumes() -> Error {
+    Error::refusal("The audio output returned invalid channel volumes.")
 }
 
-/// `sink_level(sink)`.
+/// The volume of a sink as pactl lists it.
 fn sink_level(sink: &Value) -> Result<Level, Error> {
-    let empty = json!({});
-    let volume = match get(sink, "volume").unwrap_or(&empty) {
-        Value::Object(volume) => volume,
-        _ => {
-            return Err(Error::refusal(
-                "The audio output returned invalid channel volumes.",
-            ));
+    let none = Map::new();
+    let volume = match get(sink, "volume") {
+        None => &none,
+        Some(volume) => volume.as_object().ok_or_else(invalid_volumes)?,
+    };
+    let channels: Option<Vec<&str>> = match get(sink, "channel_map") {
+        None => Some(volume.keys().map(String::as_str).collect()),
+        Some(Value::String(s)) => Some(s.split(',').map(str::trim).collect()),
+        Some(Value::Array(list)) => list.iter().map(Value::as_str).collect(),
+        Some(_) => None,
+    };
+    let channels = channels
+        .filter(|names| {
+            let mut unique = names.clone();
+            unique.sort_unstable();
+            unique.dedup();
+            names.len() == volume.len()
+                && unique.len() == volume.len()
+                && unique.iter().all(|name| volume.contains_key(*name))
+        })
+        .ok_or_else(|| Error::refusal("The audio output returned an invalid channel map."))?;
+    if volume.values().any(|entry| !entry.is_object()) {
+        return Err(invalid_volumes());
+    }
+    let value = |channel: &&str| volume[*channel].get("value").and_then(Value::as_i64);
+    let values: Vec<_> = channels.iter().map(value).collect();
+    checked_level(&values, get(sink, "mute"))
+}
+
+/// A volume DeckyEQ 1.0 still owes an output.
+#[derive(Clone, Debug, PartialEq)]
+struct Restore {
+    target: String,
+    /// The port the volume belongs to, "" for any.
+    port: String,
+    /// Also when the output is no longer at 100%, where 1.0 held it.
+    force: bool,
+    level: Level,
+}
+
+impl Restore {
+    fn read(value: &Value) -> Result<Self, Error> {
+        let text = |key: &str| get(value, key).and_then(Value::as_str);
+        let force = get(value, "force").and_then(Value::as_bool);
+        let (Some(target), Some(port), Some(force)) = (text("target"), text("port"), force) else {
+            return Err(Error::refusal("Invalid saved audio volume."));
+        };
+        Ok(Self {
+            target: target.to_owned(),
+            port: port.to_owned(),
+            force,
+            level: Self::level(get(value, "level"))?,
+        })
+    }
+
+    fn level(value: Option<&Value>) -> Result<Level, Error> {
+        let value = value.unwrap_or(&Value::Null);
+        let values = get(value, "values").and_then(Value::as_array);
+        let values: Vec<_> = values.into_iter().flatten().map(Value::as_i64).collect();
+        checked_level(&values, get(value, "mute"))
+    }
+
+    fn json(&self) -> Value {
+        json!({"target": self.target, "port": self.port, "force": self.force,
+               "level": {"values": self.level.values, "mute": self.level.mute}})
+    }
+}
+
+/// The journal DeckyEQ 1.0 left: Steam's output before it, and the volumes it owes.
+struct Journal {
+    previous: Option<String>,
+    pending: Vec<Restore>,
+}
+
+impl Journal {
+    fn read(path: &Path) -> Result<Self, Error> {
+        let data = dk::fs::read_bytes(path, dk::fs::MAX_JSON_BYTES, Some(true))?;
+        let saved = dk::json::parse(&data, None)?;
+        if !matches!(get(&saved, "version").and_then(Value::as_i64), Some(1..=3)) {
+            return Err(Error::refusal("Invalid audio restoration journal."));
         }
-    };
-    let invalid_map = || Error::refusal("The audio output returned an invalid channel map.");
-    let channels: Vec<Value> = match get(sink, "channel_map") {
-        None => volume.keys().map(|k| json!(k)).collect(),
-        Some(Value::String(s)) => s.split(',').map(|p| json!(py::strip(p))).collect(),
-        Some(Value::Array(list)) => list.clone(),
-        Some(_) => return Err(invalid_map()),
-    };
-    let names: Option<Vec<&str>> = channels.iter().map(Value::as_str).collect();
-    let names = names.ok_or_else(invalid_map)?;
-    let mut unique: Vec<&str> = names.clone();
-    unique.sort_unstable();
-    unique.dedup();
-    if names.len() != volume.len()
-        || unique.len() != volume.len()
-        || !unique.iter().all(|c| volume.contains_key(*c))
-    {
-        return Err(invalid_map());
+        let previous = match get(&saved, "previous") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(name)) => Some(name.clone()),
+            Some(_) => return Err(Error::refusal("Invalid saved default output.")),
+        };
+        let mut pending = match get(&saved, "pending") {
+            None => vec![],
+            Some(Value::Array(list)) if list.len() <= MAX_PENDING => {
+                list.iter().map(Restore::read).collect::<Result<_, _>>()?
+            }
+            Some(_) => return Err(Error::refusal("Invalid saved audio volumes.")),
+        };
+        // Versions 1 and 2 hold one volume, without its port.
+        if let Some(volume) = get(&saved, "volume").filter(|v| !v.is_null()) {
+            let committed = match get(&saved, "volume_committed") {
+                None => Some(false),
+                Some(committed) => committed.as_bool(),
+            };
+            let target = get(volume, "target").and_then(Value::as_str);
+            let port = match get(volume, "port") {
+                None => Some(""),
+                Some(port) => port.as_str(),
+            };
+            let (Some(committed), Some(target), Some(port)) = (committed, target, port) else {
+                return Err(Error::refusal("Invalid saved audio volume."));
+            };
+            pending.push(Restore {
+                target: target.to_owned(),
+                port: port.to_owned(),
+                force: !committed,
+                level: Restore::level(get(volume, if committed { "last" } else { "original" }))?,
+            });
+        }
+        let skip = pending.len().saturating_sub(MAX_PENDING);
+        Ok(Self {
+            previous,
+            pending: pending.split_off(skip),
+        })
     }
-    if volume.values().any(|e| !e.is_object()) {
-        return Err(Error::refusal(
-            "The audio output returned invalid channel volumes.",
-        ));
-    }
-    let values = Value::Array(
-        names
-            .iter()
-            .map(|c| volume[*c].get("value").cloned().unwrap_or(Value::Null))
-            .collect(),
-    );
-    checked_level(Some(&values), get(sink, "mute"))
 }
 
 /// A line of `pactl subscribe`.
@@ -341,7 +418,7 @@ fn signal(pid: i32, group: bool, kill: bool) {
 #[derive(Default)]
 struct State {
     /// deckyeq.owner of the listed DeckyEQ sink, when pactl reports it.
-    sink_owner: Value,
+    sink_owner: Option<String>,
     /// Our sink's pactl index: its own events need no reaction.
     sink_index: Option<u64>,
     /// pactl's entries for our sink and the target, from the last scan.
@@ -353,11 +430,11 @@ struct State {
     target: Option<String>,
     last_controls: Option<Controls>,
     verified_at: f64,
-    outputs: Vec<Value>,
+    outputs: Vec<Output>,
     default: String,
     sink_present: bool,
-    /// Legacy restores whose device or port is absent (see recover()).
-    pending: Vec<Value>,
+    /// Volumes owed to an absent device or port (see recover()).
+    pending: Vec<Restore>,
     /// When the running filter became ready.
     started_at: f64,
     /// The last event of the target: a burst of them is one rescan.
@@ -407,7 +484,7 @@ impl Runtime {
             journal: directory.join("routing.json"),
             config: directory.join("deckyeq.conf"),
             directory,
-            owner: py::uuid4_hex(),
+            owner: dk::fs::token(16),
             env: RefCell::new(environment()),
             tools,
             stage_library: dk::fs::realpath(plugin_dir).join(STAGE),
@@ -416,7 +493,6 @@ impl Runtime {
             closing: Cell::new(false),
             log: Rc::default(),
             st: RefCell::new(State {
-                sink_owner: Value::Null,
                 verified_at: f64::NEG_INFINITY, // Not 0: the monotonic clock starts near 0 at boot.
                 started_at: f64::NEG_INFINITY,
                 target_at: f64::NEG_INFINITY,
@@ -438,7 +514,7 @@ impl Runtime {
             .and_then(|(_, p)| p.clone())
     }
 
-    pub fn outputs(&self) -> Vec<Value> {
+    pub fn outputs(&self) -> Vec<Output> {
         self.st.borrow().outputs.clone()
     }
 
@@ -458,12 +534,12 @@ impl Runtime {
         self.st.borrow().started_at
     }
 
-    /// `self.process is not None`.
+    /// Whether there is a filter, also one that has ended.
     pub fn has_process(&self) -> bool {
         self.process.borrow().is_some()
     }
 
-    /// `self.process.returncode`, None while it runs (or when there is none).
+    /// How the filter ended; none while it runs, or without one.
     pub fn returncode(&self) -> Option<i32> {
         let process = self.process.borrow().clone();
         process.and_then(|p| exited(&p.child))
@@ -473,7 +549,7 @@ impl Runtime {
         self.has_process() && self.returncode().is_none() && self.st.borrow().node.is_some()
     }
 
-    /// `run(tool, *args)`: the tool's output, bounded; a ToolError when it fails or does not answer.
+    /// The tool's output, bounded; [`NO_ANSWER`] when it fails or does not answer.
     pub async fn run(&self, tool: &str, args: &[String]) -> Result<String, Error> {
         #[cfg(test)]
         if let Some(fake) = self.fake.borrow().clone() {
@@ -518,9 +594,9 @@ impl Runtime {
             Err(_) => return Err(no_answer(UNREACHABLE)), // dropped: the tool is killed (kill_on_drop)
         };
         let errors = String::from_utf8_lossy(&err).into_owned();
-        let errors: Vec<&str> = py::splitlines(&errors)
-            .into_iter()
-            .filter(|line| !registry_miss(py::strip(line)))
+        let errors: Vec<&str> = errors
+            .lines()
+            .filter(|line| !registry_miss(line.trim()))
             .collect();
         let errors = errors.join("\n");
         let code = code(&status);
@@ -531,13 +607,13 @@ impl Runtime {
                     .iter()
                     .any(|w| lower.contains(w)))
         {
-            let text = py::strip(&errors);
+            let text = errors.trim();
             let text = if text.is_empty() {
                 "audio command failed"
             } else {
                 text
             };
-            return Err(no_answer(format!("{tool}: {}", py::head(text, 240))));
+            return Err(no_answer(format!("{tool}: {}", head(text, 240))));
         }
         String::from_utf8(out).map_err(|_| no_answer(UNREACHABLE))
     }
@@ -547,7 +623,7 @@ impl Runtime {
         self.run(tool, &args).await
     }
 
-    /// `json_run(tool, *args, empty)`.
+    /// The JSON a tool prints; `empty` for no output at all.
     async fn json_run(
         &self,
         tool: &str,
@@ -556,11 +632,11 @@ impl Runtime {
     ) -> Result<Value, Error> {
         let text = self.run_args(tool, args).await?;
         if let Some(empty) = empty
-            && py::strip(&text).is_empty()
+            && text.trim().is_empty()
         {
             return Ok(empty);
         }
-        pyjson::loads(&text).map_err(|_| Error::refusal(INVALID_DATA))
+        serde_json::from_str(&text).map_err(|_| Error::refusal(INVALID_DATA))
     }
 
     /// Every sink pactl lists; its answer must be a list, entries that are not objects are left out.
@@ -574,7 +650,7 @@ impl Runtime {
         }
     }
 
-    /// `wait_for_change(timeout)`: sleep until pactl reports a sink, card or server change, or the timeout ends. False
+    /// Sleeps until pactl reports a sink, card or server change, or the timeout ends. False
     /// on timeout. Without a working subscription, polls every POLL_SECONDS.
     pub async fn wait_for_change(&self, timeout: f64) -> bool {
         let mut subscriber = self.subscriber.borrow().clone();
@@ -722,7 +798,7 @@ impl Runtime {
         })
     }
 
-    /// `abandon()`: end the filter and the event subscriber at once, without the ramp; WirePlumber then links the
+    /// Ends the filter and the event subscriber at once, without the ramp; WirePlumber then links the
     /// streams straight to the output, as after a crash.
     pub async fn abandon(&self) {
         self.closing.set(true);
@@ -748,7 +824,7 @@ impl Runtime {
                 }
             };
             if let Ok(default) = pactl(vec!["get-default-sink".into()]).await
-                && py::strip(&default) == SINK_NAME
+                && default.trim() == SINK_NAME
             {
                 let _ = pactl(vec!["set-default-sink".into(), target]).await;
             }
@@ -769,7 +845,7 @@ impl Runtime {
         }
     }
 
-    /// `close_events()`: end the event subscriber.
+    /// Ends the event subscriber.
     pub async fn close_events(&self) {
         let subscriber = self.subscriber.borrow_mut().take();
         if let Some(subscriber) = subscriber
@@ -781,8 +857,8 @@ impl Runtime {
         }
     }
 
-    /// `scan()`: the outputs and Steam's default output; also learns our sink's and the target's indexes.
-    pub async fn scan(&self) -> Result<(Vec<Value>, String), Error> {
+    /// The outputs and Steam's default output; also learns our sink's and the target's indexes.
+    pub async fn scan(&self) -> Result<(Vec<Output>, String), Error> {
         let (sinks, default) = tokio::join!(
             self.json_run("pactl", &["--format=json", "list", "sinks"], None),
             self.run_args("pactl", &["get-default-sink"])
@@ -800,7 +876,7 @@ impl Runtime {
         };
         let mut st = self.st.borrow_mut();
         st.outputs = outputs;
-        st.default = py::strip(&default).to_owned();
+        st.default = default.trim().to_owned();
         st.sink_present = list.iter().any(|s| {
             get(s, "name").is_some_and(|n| n == &json!(SINK_NAME) || n == &json!(LEGACY_SINK_NAME))
         });
@@ -808,7 +884,6 @@ impl Runtime {
         let index = |s: &Option<Value>| {
             s.as_ref()
                 .and_then(|s| get(s, "index"))
-                .filter(|i| py::is_int(i))
                 .and_then(Value::as_u64)
         };
         st.sink_index = index(&ours);
@@ -822,8 +897,8 @@ impl Runtime {
             .as_ref()
             .and_then(|o| get(o, "properties"))
             .and_then(|p| get(p, "deckyeq.owner"))
-            .cloned()
-            .unwrap_or(Value::Null);
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         st.own_sink = ours;
         st.target_sink = target;
         Ok((st.outputs.clone(), st.default.clone()))
@@ -844,7 +919,7 @@ impl Runtime {
         Ok(())
     }
 
-    /// `one_volume()`: keep Steam's volume the output's alone. Choosing DeckyEQ hands Steam to the output with the
+    /// Keeps Steam's volume the output's alone. Choosing DeckyEQ hands Steam to the output with the
     /// volume that was heard (EQ still applies there), and the filter's own volume stays at 100%.
     pub async fn one_volume(&self) -> Result<(), Error> {
         let (own, output) = {
@@ -870,17 +945,12 @@ impl Runtime {
             // PulseAudio volumes are cubic, so the product of the two volumes is the volume heard.
             let factor =
                 *own.values.iter().max().expect("1-32 values") as f64 / UNITY_VOLUME as f64;
-            let values: Vec<Value> = output
-                .values
-                .iter()
-                .map(|&v| {
-                    json!((10 * UNITY_VOLUME).min((v as f64 * factor).round_ties_even() as i64))
-                })
-                .collect();
-            let heard = checked_level(
-                Some(&Value::Array(values)),
-                Some(&json!(output.mute || own.mute)),
-            )?;
+            let heard =
+                |v: &i64| (10 * UNITY_VOLUME).min((*v as f64 * factor).round_ties_even() as i64);
+            let heard = Level {
+                values: output.values.iter().map(heard).collect(),
+                mute: output.mute || own.mute,
+            };
             let mut writes = vec![];
             if heard != output {
                 writes.push((target.clone(), heard));
@@ -918,35 +988,33 @@ impl Runtime {
         }
     }
 
-    /// `_restore_level(entry, sinks)`: true once handled (restored, or the user changed it since); false keeps it until
+    /// True once handled (restored, or the user changed it since); false keeps it until
     /// its device and port return.
-    async fn restore_level(&self, entry: &Value, sinks: &[Value]) -> Result<bool, Error> {
-        let target = entry["target"].as_str().unwrap_or_default();
-        let port = entry["port"].as_str().unwrap_or_default();
+    async fn restore_level(&self, owed: &Restore, sinks: &[Value]) -> Result<bool, Error> {
         let Some(sink) = sinks
             .iter()
-            .find(|s| get(s, "name") == Some(&json!(target)))
+            .find(|s| get(s, "name") == Some(&json!(owed.target)))
         else {
             return Ok(false);
         };
-        if !port.is_empty() && active_port(sink) != port {
+        if !owed.port.is_empty() && active_port(sink) != owed.port {
             return Ok(false);
         }
         let actual = sink_level(sink)?;
-        if entry["force"] != json!(true) && actual.values != vec![UNITY_VOLUME; actual.values.len()]
-        {
-            return Ok(true);
+        if owed.force || actual.values.iter().all(|&v| v == UNITY_VOLUME) {
+            self.set_level(&owed.target, &owed.level).await?;
         }
-        let level = level_of(&entry["level"])?;
-        self.set_level(target, &level).await?;
         Ok(true)
     }
 
-    /// `dump_node(node_id)`: our filter node, from the whole graph or from just that object.
-    async fn dump_node(&self, node_id: Option<&str>) -> Result<Value, Error> {
-        let objects = match node_id {
+    /// Our filter node, from the whole graph or from just that object.
+    async fn dump_node(&self, id: Option<u64>) -> Result<Value, Error> {
+        let objects = match id {
             // pw-dump <id> prints nothing, not [], once that object is gone (e.g. PipeWire restarted).
-            Some(id) => self.json_run("pw-dump", &[id], Some(json!([]))).await?,
+            Some(id) => {
+                self.json_run("pw-dump", &[&id.to_string()], Some(json!([])))
+                    .await?
+            }
             None => self.json_run("pw-dump", &[], None).await?,
         };
         self.own_node(&objects)
@@ -957,59 +1025,16 @@ impl Runtime {
     // That model is gone; recover() only settles a journal left by it.
 
     fn save_pending(&self) -> Result<(), Error> {
-        let pending = self.st.borrow().pending.clone();
+        let pending: Vec<Value> = self.st.borrow().pending.iter().map(Restore::json).collect();
         atomic_json(&self.journal, &json!({"version": 3, "pending": pending}))
     }
 
-    /// `_read_journal()`: (previous default, restore entries). Version 1/2 journals have no port.
-    fn read_journal(&self) -> Result<(Value, Vec<Value>), Error> {
-        let data = dk::fs::read_bytes(&self.journal, dk::fs::MAX_JSON_BYTES, Some(true))?;
-        let saved = dk::json::parse(&data, None)?;
-        let version = saved.get("version");
-        if !saved.is_object()
-            || !version.is_some_and(|v| [1, 2, 3].iter().any(|n| py::eq(v, &json!(n))))
-        {
-            return Err(Error::refusal("Invalid audio restoration journal."));
-        }
-        let previous = saved.get("previous").cloned().unwrap_or(Value::Null);
-        if !previous.is_null() && !previous.is_string() {
-            return Err(Error::refusal("Invalid saved default output."));
-        }
-        let empty = json!([]);
-        let pending = match saved.get("pending").unwrap_or(&empty) {
-            Value::Array(list) if list.len() <= MAX_PENDING => list,
-            _ => return Err(Error::refusal("Invalid saved audio volumes.")),
-        };
-        let mut entries = pending.iter().map(entry).collect::<Result<Vec<_>, _>>()?;
-        let volume = saved.get("volume").cloned().unwrap_or(Value::Null);
-        let committed = saved
-            .get("volume_committed")
-            .cloned()
-            .unwrap_or(json!(false));
-        if py::truthy(&volume) {
-            let (Value::Object(_), Value::Bool(committed)) = (&volume, &committed) else {
-                return Err(Error::refusal("Invalid saved audio volume."));
-            };
-            let level = volume
-                .get(if *committed { "last" } else { "original" })
-                .cloned()
-                .unwrap_or(Value::Null);
-            entries.push(entry(
-                &json!({"target": volume.get("target").cloned().unwrap_or(Value::Null),
-                                       "port": volume.get("port").cloned().unwrap_or(json!("")),
-                                       "force": !committed, "level": level}),
-            )?);
-        }
-        let skip = entries.len().saturating_sub(MAX_PENDING);
-        Ok((previous, entries.split_off(skip)))
-    }
-
-    /// `recover()`: settle a journal DeckyEQ 1.0 left.
+    /// Settles a journal DeckyEQ 1.0 left.
     pub async fn recover(&self) -> Result<(), Error> {
         if !self.supported || !self.journal.exists() {
             return Ok(());
         }
-        let (previous, entries) = match self.read_journal() {
+        let Journal { previous, pending } = match Journal::read(&self.journal) {
             Ok(found) => found,
             Err(_) => {
                 // An unreadable journal must not block EQ forever; keep it for diagnosis.
@@ -1024,34 +1049,29 @@ impl Runtime {
         };
         let settle = async {
             self.scan().await?;
-            let names: Vec<Value> = self.outputs().iter().map(|o| o["name"].clone()).collect();
             let sinks = self.list_sinks().await?;
             let mut remaining = vec![];
-            for entry in entries {
-                match self.restore_level(&entry, &sinks).await {
+            for owed in pending {
+                match self.restore_level(&owed, &sinks).await {
                     Ok(true) => {}
-                    Ok(false) => remaining.push(entry),
-                    Err(e) if is(&e, NO_ANSWER) => remaining.push(entry), // try again later
+                    Ok(false) => remaining.push(owed),
+                    Err(e) if is(&e, NO_ANSWER) => remaining.push(owed), // try again later
                     Err(e) if e.is_refusal() => {} // not confirmed: drop it, do not retry forever
                     Err(e) => return Err(e),
                 }
             }
-            if self.default() == LEGACY_SINK_NAME && names.iter().any(|n| n == &previous) {
-                self.run_args(
-                    "pactl",
-                    &["set-default-sink", previous.as_str().unwrap_or_default()],
-                )
-                .await?;
+            if let Some(previous) = &previous
+                && self.default() == LEGACY_SINK_NAME
+                && self.outputs().iter().any(|o| o.name == *previous)
+            {
+                self.run_args("pactl", &["set-default-sink", previous])
+                    .await?;
             }
-            let changed = remaining.len() != self.st.borrow().pending.len()
-                || remaining
-                    .iter()
-                    .zip(&self.st.borrow().pending)
-                    .any(|(a, b)| !py::eq(a, b));
+            let changed = remaining != self.st.borrow().pending;
             let empty = remaining.is_empty();
             self.st.borrow_mut().pending = remaining;
             if !empty {
-                if changed || !previous.is_null() {
+                if changed || previous.is_some() {
                     self.save_pending()?; // Do not rewrite an unchanged journal on every event.
                 }
             } else {
@@ -1067,11 +1087,10 @@ impl Runtime {
         })
     }
 
-    /// `start(eq, target, boost, speakers_only)`: the filter in front of target; nothing else in the audio session
-    /// changes. OutputGone: the target went away (or left its speaker port) meanwhile, so nothing runs.
+    /// Starts the filter in front of target; nothing else in the audio session changes. [`OUTPUT_GONE`]: the target went away (or left its speaker port) meanwhile, so nothing runs.
     pub async fn start(
         &self,
-        eq: &Value,
+        eq: &EqSettings,
         target: &str,
         boost: f64,
         speakers_only: bool,
@@ -1094,12 +1113,12 @@ impl Runtime {
             }
             sleep(START_POLL_SECONDS).await;
         }
-        if !self.outputs().iter().any(|o| o["name"] == target) {
+        if !self.outputs().iter().any(|o| o.name == target) {
             return Err(output_gone("Selected output is not connected."));
         }
         {
             let st = self.st.borrow();
-            if st.sink_present && st.sink_owner != json!(self.owner) {
+            if st.sink_present && st.sink_owner.as_ref() != Some(&self.owner) {
                 return Err(Error::refusal(
                     "Another DeckyEQ audio node is already active. Reload Decky before enabling EQ.",
                 ));
@@ -1115,7 +1134,7 @@ impl Runtime {
         let stage = self.stage_library.to_string_lossy();
         scratch_json(
             &self.config,
-            &filter_config(&flat_eq(), target, &self.owner, &stage, 0.0)?,
+            &filter_config(&EqSettings::flat(), target, &self.owner, &stage, 0.0),
         )?;
         if let Err(e) = self.spawn(eq, boost, speakers_only).await {
             self.stop(false).await?;
@@ -1124,7 +1143,7 @@ impl Runtime {
         Ok(())
     }
 
-    async fn spawn(&self, eq: &Value, boost: f64, speakers_only: bool) -> Result<(), Error> {
+    async fn spawn(&self, eq: &EqSettings, boost: f64, speakers_only: bool) -> Result<(), Error> {
         self.log.borrow_mut().clear();
         let mut env = self.env.borrow().clone();
         // Do not inherit user filter fragments into our private client graph.
@@ -1168,7 +1187,7 @@ impl Runtime {
                 }
                 let mut text = log.borrow_mut();
                 text.push_str(&String::from_utf8_lossy(&buffer[..n]));
-                let kept = py::tail(&text, 4096).to_owned();
+                let kept = tail(&text, 4096).to_owned();
                 *text = kept;
             }
         });
@@ -1177,7 +1196,7 @@ impl Runtime {
             pid,
             reader,
         }));
-        let expected = controls(eq, boost)?;
+        let expected = controls(eq, boost);
         let start = neutral();
         let deadline = now() + START_SECONDS;
         loop {
@@ -1189,7 +1208,7 @@ impl Runtime {
                 let log = private(&self.log_text());
                 return Err(Error::refusal(format!(
                     "PipeWire could not start the equalizer: {}",
-                    py::tail(&log, 240)
+                    tail(&log, 240)
                 )));
             }
             if now() >= deadline {
@@ -1197,7 +1216,7 @@ impl Runtime {
                 if !self
                     .outputs()
                     .iter()
-                    .any(|o| Some(&o["name"]) == self.target().map(Value::String).as_ref())
+                    .any(|o| Some(&o.name) == self.target().as_ref())
                 {
                     return Err(output_gone("Selected output is not connected."));
                 }
@@ -1231,11 +1250,11 @@ impl Runtime {
         let output = self
             .outputs()
             .into_iter()
-            .find(|o| target.as_deref().is_some_and(|t| o["name"] == t));
+            .find(|o| Some(&o.name) == target.as_ref());
         match output {
             None => return Err(output_gone("Selected output is not connected.")),
             // Headphones plugged in while starting: never raised to the speaker EQ.
-            Some(o) if speakers_only && o["speaker"] != json!(true) => {
+            Some(o) if speakers_only && !o.speaker => {
                 return Err(output_gone(
                     "Speakers only is on, so EQ is off on this output.",
                 ));
@@ -1254,51 +1273,44 @@ impl Runtime {
                 get(o, "type") == Some(&json!("PipeWire:Interface:Node"))
                     && props.and_then(|p| get(p, "node.name")) == Some(&json!(SINK_NAME))
                     && props.and_then(|p| get(p, "deckyeq.owner")) == Some(&json!(self.owner))
-                    && get(o, "id").is_some_and(py::is_int)
+                    && node_id(o).is_some()
             })
             .collect();
         (nodes.len() == 1).then(|| nodes[0].clone())
     }
 
-    /// `_linked(objects)`: WirePlumber has linked our filter's output to the target (smart filter active).
+    /// Whether WirePlumber has linked our filter's output to the target (smart filter active).
     fn linked(&self, objects: &Value) -> bool {
-        let list = objects.as_array().map(Vec::as_slice).unwrap_or_default();
-        let mut names: Vec<(Value, Value)> = vec![];
-        for o in list
-            .iter()
-            .filter(|o| get(o, "type") == Some(&json!("PipeWire:Interface:Node")))
-        {
-            let id = get(o, "id").cloned().unwrap_or(Value::Null);
-            let p = props(o).cloned().unwrap_or(json!({}));
-            match names.iter_mut().find(|(k, _)| py::eq(k, &id)) {
-                Some(entry) => entry.1 = p,
-                None => names.push((id, p)),
-            }
-        }
-        let lookup = |id: Option<&Value>| {
-            let id = id.cloned().unwrap_or(Value::Null);
-            names
-                .iter()
-                .find(|(k, _)| py::eq(k, &id))
-                .map(|(_, p)| p.clone())
-                .unwrap_or(json!({}))
+        let of_type = |kind: &'static str| {
+            let objects = objects.as_array().into_iter().flatten();
+            objects.filter(move |o| get(o, "type") == Some(&json!(kind)))
         };
-        let target = self.target().map(Value::String).unwrap_or(Value::Null);
-        list.iter()
-            .filter(|l| get(l, "type") == Some(&json!("PipeWire:Interface:Link")))
-            .any(|link| {
-                let info = get(link, "info").filter(|i| i.is_object());
-                let source = lookup(info.and_then(|i| get(i, "output-node-id")));
-                let sink = lookup(info.and_then(|i| get(i, "input-node-id")));
-                get(&source, "node.name") == Some(&json!(PLAYBACK_NAME))
-                    && get(&source, "deckyeq.owner") == Some(&json!(self.owner))
-                    && get(&sink, "node.name") == Some(&target)
-            })
+        // The properties of the node at one end of the link.
+        let end = |link: &Value, key: &str| {
+            let id = get(link, "info").and_then(|i| get(i, key))?.as_u64()?;
+            let mut nodes = of_type("PipeWire:Interface:Node");
+            nodes.rfind(|n| node_id(n) == Some(id)).and_then(props)
+        };
+        let target = self.target().map(Value::String);
+        of_type("PipeWire:Interface:Link").any(|link| {
+            let source = end(link, "output-node-id");
+            let sink = end(link, "input-node-id");
+            source.is_some_and(|p| {
+                get(p, "node.name") == Some(&json!(PLAYBACK_NAME))
+                    && get(p, "deckyeq.owner") == Some(&json!(self.owner))
+            }) && target.is_some()
+                && sink.and_then(|p| get(p, "node.name")) == target.as_ref()
+        })
     }
 
-    /// `_confirmed(node, serial, expected)`: true when the readback matches; false while suspended.
-    fn confirmed(&self, node: &Value, serial: &Value, expected: &Controls) -> Result<bool, Error> {
-        if py::eq(&serial_of(node), serial) {
+    /// True when the readback matches; false while suspended.
+    fn confirmed(
+        &self,
+        node: &Value,
+        serial: Option<&Value>,
+        expected: &Controls,
+    ) -> Result<bool, Error> {
+        if serial_of(node) == serial {
             if suspended(node) {
                 return Ok(false);
             }
@@ -1311,20 +1323,23 @@ impl Runtime {
         ))
     }
 
-    async fn set(&self, node_id: &str, values: &[(String, f64)]) -> Result<(), Error> {
+    async fn set(&self, node: u64, values: &[(String, f64)]) -> Result<(), Error> {
         let payload = control_payload(values);
-        self.run_args("pw-cli", &["set-param", node_id, "Props", &payload])
-            .await
-            .map(|_| ())
+        self.run_args(
+            "pw-cli",
+            &["set-param", &node.to_string(), "Props", &payload],
+        )
+        .await
+        .map(|_| ())
     }
 
-    /// `apply(eq, max_age, boost)`: write controls and read them back. With max_age (the monitor's heartbeat), an
+    /// Writes the controls and reads them back. With max_age (the monitor's heartbeat), an
     /// unchanged setting whose last readback is younger than max_age is left alone.
-    pub async fn apply(&self, eq: &Value, max_age: f64, boost: f64) -> Result<(), Error> {
+    pub async fn apply(&self, eq: &EqSettings, max_age: f64, boost: f64) -> Result<(), Error> {
         if !self.running() {
             return Ok(());
         }
-        let expected = controls(eq, boost)?;
+        let expected = controls(eq, boost);
         let (cached, fresh, same, quiet) = {
             let st = self.st.borrow();
             let age = now() - st.verified_at;
@@ -1358,17 +1373,17 @@ impl Runtime {
                 st.last_controls.clone().expect("cached"),
             )
         } else {
-            let id = self.st.borrow().node.as_ref().map(|n| id_text(&n["id"]));
-            let node = self.dump_node(id.as_deref()).await?;
+            let id = self.st.borrow().node.as_ref().and_then(node_id);
+            let node = self.dump_node(id).await?;
             let actual = read_controls(&node);
             (node, actual)
         };
-        let node_id = id_text(&node["id"]);
-        let serial = serial_of(&node);
+        let id = node_id(&node).expect("own_node checked it");
+        let serial = serial_of(&node).cloned();
         if suspended(&node) {
             // No audio flows, so no level ramp is needed; the monitor verifies once audio resumes.
             if self.st.borrow().last_controls.as_ref() != Some(expected) {
-                self.set(&node_id, expected).await?;
+                self.set(id, expected).await?;
             }
             let mut st = self.st.borrow_mut();
             (st.node, st.last_controls, st.verified_at) =
@@ -1394,26 +1409,26 @@ impl Runtime {
         // every change of it, so intermediate steps would only add more clicks.
         let old_level = graph::get(&actual, LEVEL).expect("checked above");
         let new_level = graph::get(expected, LEVEL).expect("a level");
-        let low = py::min(old_level, new_level);
+        let low = old_level.min(new_level);
         if old_level > low {
-            self.set(&node_id, &[(LEVEL.to_owned(), low)]).await?;
+            self.set(id, &[(LEVEL.to_owned(), low)]).await?;
         }
         let filters: Controls = expected
             .iter()
             .filter(|(k, _)| k != LEVEL)
             .cloned()
             .collect();
-        self.set(&node_id, &filters).await?;
+        self.set(id, &filters).await?;
         let staged: Controls = expected
             .iter()
             .map(|(k, v)| (k.clone(), if k == LEVEL { low } else { *v }))
             .collect();
-        let mut actual_node = self.dump_node(Some(&node_id)).await?;
-        let mut confirmed = self.confirmed(&actual_node, &serial, &staged)?;
+        let mut actual_node = self.dump_node(Some(id)).await?;
+        let mut confirmed = self.confirmed(&actual_node, serial.as_ref(), &staged)?;
         if new_level > low {
-            self.set(&node_id, &[(LEVEL.to_owned(), new_level)]).await?;
-            actual_node = self.dump_node(Some(&node_id)).await?;
-            confirmed = self.confirmed(&actual_node, &serial, expected)?;
+            self.set(id, &[(LEVEL.to_owned(), new_level)]).await?;
+            actual_node = self.dump_node(Some(id)).await?;
+            confirmed = self.confirmed(&actual_node, serial.as_ref(), expected)?;
         }
         let mut st = self.st.borrow_mut();
         st.node = Some(actual_node);
@@ -1422,30 +1437,22 @@ impl Runtime {
         Ok(())
     }
 
-    /// `stop(mute)`: end the filter; WirePlumber then links its streams straight to the output. mute ends it at once,
+    /// Ends the filter; WirePlumber then links its streams straight to the output. mute ends it at once,
     /// silenced by one write instead of the neutral ramp (the speaker EQ must not reach headphones).
     pub async fn stop(&self, mute: bool) -> Result<(), Error> {
         if mute && self.running() {
             // The stage glides the level ~10 ms, so muting does not click. Best effort.
-            let id = self
-                .st
-                .borrow()
-                .node
-                .as_ref()
-                .map(|n| id_text(&n["id"]))
-                .unwrap_or_default();
-            let _ = self
-                .set(
-                    &id,
-                    &[(LEVEL.to_owned(), MUTED), ("stage:gain".to_owned(), 0.0)],
-                )
-                .await;
+            let id = self.st.borrow().node.as_ref().and_then(node_id);
+            if let Some(id) = id {
+                let silent = [(LEVEL.to_owned(), MUTED), ("stage:gain".to_owned(), 0.0)];
+                let _ = self.set(id, &silent).await;
+            }
         }
         let target = self.st.borrow().target.clone().filter(|t| !t.is_empty());
         if let (Some(target), true) = (target, self.supported) {
             // If Steam's output is the filter itself, hand it to the filter's own output first.
             if let Ok(default) = self.run_args("pactl", &["get-default-sink"]).await
-                && py::strip(&default) == SINK_NAME
+                && default.trim() == SINK_NAME
             {
                 let _ = self.run_args("pactl", &["set-default-sink", &target]).await;
             }
@@ -1481,9 +1488,9 @@ impl Runtime {
     }
 
     #[cfg(test)]
-    pub fn set_outputs_for_tests(&self, outputs: Value, default: &str) {
+    pub fn set_outputs_for_tests(&self, outputs: Vec<Output>, default: &str) {
         let mut st = self.st.borrow_mut();
-        st.outputs = outputs.as_array().cloned().unwrap_or_default();
+        st.outputs = outputs;
         st.default = default.to_owned();
     }
 }
@@ -1515,40 +1522,12 @@ fn props(o: &Value) -> Option<&Value> {
         .filter(|p| p.is_object())
 }
 
-fn serial_of(node: &Value) -> Value {
-    get(node, "info")
-        .and_then(|i| get(i, "props"))
-        .and_then(|p| get(p, "object.serial"))
-        .cloned()
-        .unwrap_or(Value::Null)
+fn serial_of(node: &Value) -> Option<&Value> {
+    props(node).and_then(|p| get(p, "object.serial"))
 }
 
-fn id_text(id: &Value) -> String {
-    py::str_of(id)
-}
-
-/// `_entry(value)`: a legacy restore entry.
-fn entry(value: &Value) -> Result<Value, Error> {
-    let fields = (
-        get(value, "target"),
-        get(value, "port"),
-        get(value, "force"),
-    );
-    let (Some(Value::String(target)), Some(Value::String(port)), Some(Value::Bool(force))) = fields
-    else {
-        return Err(Error::refusal("Invalid saved audio volume."));
-    };
-    let level = level_of(get(value, "level").unwrap_or(&Value::Null))?;
-    Ok(json!({"target": target, "port": port, "force": force, "level": level_json(&level)}))
-}
-
-fn level_of(value: &Value) -> Result<Level, Error> {
-    if !value.is_object() {
-        return Err(Error::refusal(
-            "The audio output returned an invalid volume.",
-        ));
-    }
-    checked_level(get(value, "values"), get(value, "mute"))
+fn node_id(node: &Value) -> Option<u64> {
+    get(node, "id").and_then(Value::as_u64)
 }
 
 /// Reads a pipe to its end, keeping at most `limit` bytes; past it, drains on (an unread pipe never lets the tool be

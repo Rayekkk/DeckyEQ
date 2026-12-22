@@ -7,7 +7,7 @@
 use dk::Error;
 use unicode_general_category::{GeneralCategory as Category, get_general_category as category};
 
-use crate::model::name_length;
+use crate::model::LIMITS;
 
 // drawn as nothing
 const BLANKS: [char; 5] = ['\u{115f}', '\u{1160}', '\u{3164}', '\u{ffa0}', '\u{2800}'];
@@ -64,7 +64,7 @@ fn blank(chars: &[char]) -> bool {
 pub fn name(text: &str, stored: bool) -> Result<String, Error> {
     let trimmed = text.trim();
     let chars: Vec<char> = text.chars().collect();
-    let fits = (1..=name_length()).contains(&trimmed.chars().count());
+    let fits = (1..=LIMITS.name_length).contains(&trimmed.chars().count());
     let plain = chars.iter().all(|&c| c >= ' ');
     let shows = || !(0..chars.len()).any(|i| disguising(&chars, i)) && !blank(&chars);
     if fits && plain && (stored || shows()) {
@@ -72,7 +72,7 @@ pub fn name(text: &str, stored: bool) -> Result<String, Error> {
     }
     Err(Error::refusal(format!(
         "Preset names must contain 1–{} printable characters.",
-        name_length()
+        LIMITS.name_length
     )))
 }
 

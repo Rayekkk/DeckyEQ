@@ -6,6 +6,8 @@ use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
 use serde_json::{Value, json};
 
+use crate::model::{EqSettings, State};
+
 /// Generated tests give the same inputs on every run, so a failure comes back without a saved seed file;
 /// PROPTEST_CASES=100000 looks further.
 pub fn generated() -> ProptestConfig {
@@ -19,6 +21,57 @@ pub fn generated() -> ProptestConfig {
 /// The start of a file whose end is missing, never all of it.
 pub fn cut<'a>(text: &'a str, at: &prop::sample::Index) -> &'a str {
     &text[..text.floor_char_boundary(at.index(text.len()))]
+}
+
+pub fn flat_eq() -> Value {
+    json!(EqSettings::flat())
+}
+
+pub fn bass(gain: f64) -> Value {
+    let mut eq = flat_eq();
+    eq["bass"] = json!(gain);
+    eq
+}
+
+pub fn read_eq(eq: &Value) -> EqSettings {
+    EqSettings::read(Some(eq), false).unwrap()
+}
+
+/// The settings as in the file, but with everything a file leaves out while it is not used.
+pub fn full(state: &State) -> Value {
+    let mut all = state.portable();
+    let stage = |sound: &mut Value| {
+        for (key, unused) in [("width", json!(1.0)), ("limiter", json!(true))] {
+            if sound.get(key).is_none() {
+                sound[key] = unused;
+            }
+        }
+    };
+    for (key, unused) in [
+        ("boost", json!(0.0)),
+        ("scope", json!("")),
+        ("games", json!({})),
+        ("outside", Value::Null),
+    ] {
+        if all.get(key).is_none() {
+            all[key] = unused;
+        }
+    }
+    stage(&mut all["working"]);
+    all["presets"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .for_each(|p| stage(&mut p["eq"]));
+    all["games"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+        .for_each(|g| stage(&mut g["working"]));
+    if all["outside"].is_object() {
+        stage(&mut all["outside"]["working"]);
+    }
+    all
 }
 
 /// Any JSON value a damaged or foreign file could hold.

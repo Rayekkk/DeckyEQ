@@ -1,0 +1,445 @@
+{
+ "version": 2,
+ "enabled": true,
+ "target": "alsa_output.pci-0000_c4_00.6.HiFi__Speaker__sink",
+ "speakers_only": false,
+ "boost": 6.5,
+ "selected": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+ "working": {
+  "bands": [
+   {
+    "type": "peaking",
+    "frequency": 31.5,
+    "gain": 0.0,
+    "q": 1.4
+   },
+   {
+    "type": "peaking",
+    "frequency": 63.0,
+    "gain": 0.0,
+    "q": 1.4
+   },
+   {
+    "type": "peaking",
+    "frequency": 125.0,
+    "gain": 0.0,
+    "q": 1.4
+   },
+   {
+    "type": "peaking",
+    "frequency": 250.0,
+    "gain": 0.0,
+    "q": 1.4
+   },
+   {
+    "type": "peaking",
+    "frequency": 500.0,
+    "gain": 0.0,
+    "q": 1.4
+   },
+   {
+    "type": "peaking",
+    "frequency": 1000.0,
+    "gain": 0.0,
+    "q": 1.4
+   },
+   {
+    "type": "peaking",
+    "frequency": 2000.0,
+    "gain": 0.0,
+    "q": 1.4
+   },
+   {
+    "type": "peaking",
+    "frequency": 4000.0,
+    "gain": 0.0,
+    "q": 1.4
+   },
+   {
+    "type": "peaking",
+    "frequency": 8000.0,
+    "gain": 0.0,
+    "q": 1.4
+   },
+   {
+    "type": "highshelf",
+    "frequency": 12345.6,
+    "gain": 2.35,
+    "q": 0.7
+   }
+  ],
+  "bass": 0.0,
+  "treble": 1.5,
+  "preamp": -7.5,
+  "auto_headroom": false,
+  "limiter": false
+ },
+ "presets": [
+  {
+   "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "name": "Warm 🎧",
+   "eq": {
+    "bands": [
+     {
+      "type": "peaking",
+      "frequency": 31.5,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 63.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "lowshelf",
+      "frequency": 125.0,
+      "gain": -3.0,
+      "q": 1.0
+     },
+     {
+      "type": "peaking",
+      "frequency": 250.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 500.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 1000.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 2000.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 4000.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 8000.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 16000.0,
+      "gain": 0.0,
+      "q": 1.4
+     }
+    ],
+    "bass": 4.0,
+    "treble": 0.0,
+    "preamp": 0.0,
+    "auto_headroom": true,
+    "width": 1.3
+   }
+  },
+  {
+   "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "name": "Głośniki",
+   "eq": {
+    "bands": [
+     {
+      "type": "peaking",
+      "frequency": 31.5,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 63.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 125.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 250.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 500.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 1000.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 2000.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 4000.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 8000.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "highshelf",
+      "frequency": 12345.6,
+      "gain": 2.35,
+      "q": 0.7
+     }
+    ],
+    "bass": 0.0,
+    "treble": 0.0,
+    "preamp": -7.5,
+    "auto_headroom": false,
+    "limiter": false
+   }
+  }
+ ],
+ "scope": "1145360",
+ "games": {
+  "1145360": {
+   "name": "Hades",
+   "selected": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "working": {
+    "bands": [
+     {
+      "type": "peaking",
+      "frequency": 31.5,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 63.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 125.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 250.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 500.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 1000.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 2000.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 4000.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 8000.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "highshelf",
+      "frequency": 12345.6,
+      "gain": 2.35,
+      "q": 0.7
+     }
+    ],
+    "bass": 0.0,
+    "treble": 0.0,
+    "preamp": -7.5,
+    "auto_headroom": false,
+    "limiter": false
+   }
+  },
+  "730": {
+   "name": "Counter-Strike 2",
+   "selected": "more-bass",
+   "working": {
+    "bands": [
+     {
+      "type": "peaking",
+      "frequency": 31.5,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 63.0,
+      "gain": 2.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 125.0,
+      "gain": 5.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 250.0,
+      "gain": 3.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 500.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 1000.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 2000.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 4000.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 8000.0,
+      "gain": 0.0,
+      "q": 1.4
+     },
+     {
+      "type": "peaking",
+      "frequency": 16000.0,
+      "gain": 0.0,
+      "q": 1.4
+     }
+    ],
+    "bass": 0.0,
+    "treble": 0.0,
+    "preamp": 0.0,
+    "auto_headroom": true
+   }
+  }
+ },
+ "outside": {
+  "selected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "working": {
+   "bands": [
+    {
+     "type": "peaking",
+     "frequency": 31.5,
+     "gain": 0.0,
+     "q": 1.4
+    },
+    {
+     "type": "peaking",
+     "frequency": 63.0,
+     "gain": 0.0,
+     "q": 1.4
+    },
+    {
+     "type": "lowshelf",
+     "frequency": 125.0,
+     "gain": -3.0,
+     "q": 1.0
+    },
+    {
+     "type": "peaking",
+     "frequency": 250.0,
+     "gain": 0.0,
+     "q": 1.4
+    },
+    {
+     "type": "peaking",
+     "frequency": 500.0,
+     "gain": 0.0,
+     "q": 1.4
+    },
+    {
+     "type": "peaking",
+     "frequency": 1000.0,
+     "gain": 0.0,
+     "q": 1.4
+    },
+    {
+     "type": "peaking",
+     "frequency": 2000.0,
+     "gain": 0.0,
+     "q": 1.4
+    },
+    {
+     "type": "peaking",
+     "frequency": 4000.0,
+     "gain": 0.0,
+     "q": 1.4
+    },
+    {
+     "type": "peaking",
+     "frequency": 8000.0,
+     "gain": 0.0,
+     "q": 1.4
+    },
+    {
+     "type": "peaking",
+     "frequency": 16000.0,
+     "gain": 0.0,
+     "q": 1.4
+    }
+   ],
+   "bass": 4.0,
+   "treble": 0.0,
+   "preamp": 0.0,
+   "auto_headroom": true,
+   "width": 1.3
+  }
+ }
+}

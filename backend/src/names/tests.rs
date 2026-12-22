@@ -16,7 +16,7 @@ fn names_that_disguise_or_hide_are_refused_when_new_and_kept_when_saved() {
     for bad in ["", "  ", "a\nb", "a\u{202e}b", "a\u{200b}b", "\u{3164}"] {
         assert!(name(bad, false).is_err(), "{bad:?}");
     }
-    assert!(name(&"x".repeat(name_length() + 1), false).is_err());
+    assert!(name(&"x".repeat(LIMITS.name_length + 1), false).is_err());
     assert_eq!(name(" Głośniki 🎧 ", false).unwrap(), "Głośniki 🎧");
     for saved in ["a\u{202e}b", "a\u{7f}b"] {
         assert_eq!(name(saved, true).unwrap(), saved);
@@ -178,7 +178,7 @@ proptest! {
         match name(&text, false) {
             Ok(kept) => {
                 prop_assert_eq!(&kept, text.trim());
-                prop_assert!((1..=name_length()).contains(&kept.chars().count()));
+                prop_assert!((1..=LIMITS.name_length).contains(&kept.chars().count()));
                 prop_assert!(!kept.chars().any(char::is_control));
             }
             Err(e) => prop_assert!(e.is_refusal()),

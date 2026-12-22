@@ -3,7 +3,7 @@
 //
 // Ported from DeckyEQ 1.x tests/test_contract.py; tests/diff replays the actions against 1.2.0.
 use super::*;
-use crate::tests::Scratch;
+use crate::tests::{Scratch, bass, flat_eq, full};
 
 fn block_on<F: std::future::Future>(future: F) -> F::Output {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -22,8 +22,20 @@ fn service(dir: &std::path::Path) -> Rc<Service> {
         panic!("{tool} must not run")
     }));
     runtime.set_outputs_for_tests(
-        json!([{"name": "alsa_output.speakers", "description": "Speakers", "speaker": true, "port": "analog-output-speaker"},
-               {"name": "bluez_output.headset", "description": "Bluetooth", "speaker": false, "port": ""}]),
+        vec![
+            Output {
+                name: "alsa_output.speakers".into(),
+                description: "Speakers".into(),
+                port: "analog-output-speaker".into(),
+                speaker: true,
+            },
+            Output {
+                name: "bluez_output.headset".into(),
+                description: "Bluetooth".into(),
+                port: String::new(),
+                speaker: false,
+            },
+        ],
         "alsa_output.speakers",
     );
     let files = PresetFiles::new(&dir.join("home"));
@@ -44,31 +56,14 @@ fn the_frontend_fixture_is_the_backend_snapshot() {
         let mut eq = flat_eq();
         eq["bands"][0]["type"] = json!("lowshelf");
         eq["bands"][0]["gain"] = json!(-3);
-        let ok = |answer: Value| assert_eq!(answer["ok"], json!(true), "{answer}");
-        ok(service
-            .action(&json!("edit"), &json!({"eq": eq}), &json!(0))
-            .await
-            .unwrap());
-        ok(service
-            .action(&json!("save_as"), &json!({"name": "Warm"}), &json!(1))
-            .await
-            .unwrap());
-        ok(service
-            .action(&json!("select"), &json!({"id": "flat"}), &json!(2))
-            .await
-            .unwrap());
-        ok(service
-            .set_game(&json!("1145360"), &json!("Hades"))
-            .await
-            .unwrap());
-        ok(service
-            .action(
-                &json!("own_sound"),
-                &json!({"enabled": true, "appid": "1145360"}),
-                &json!(3),
-            )
-            .await
-            .unwrap());
+        let s = &service;
+        act(s, "edit", json!({"eq": eq})).await;
+        act(s, "save_as", json!({"name": "Warm"})).await;
+        act(s, "select", json!({"id": "flat"})).await;
+        let game = s.set_game("1145360".into(), "Hades").await.unwrap();
+        assert_eq!(game["ok"], json!(true), "{game}");
+        let own = json!({"enabled": true, "appid": "1145360"});
+        act(s, "own_sound", own).await;
         service.snapshot()
     });
     let id = snapshot["presets"][5]["id"].as_str().unwrap().to_owned();
@@ -82,58 +77,35 @@ fn the_frontend_fixture_is_the_backend_snapshot() {
 }
 
 #[test]
-fn stale_revisions_unknown_actions_and_bad_payloads_are_refused() {
+fn stale_revisions_and_bad_requests_are_refused() {
     let dir = Scratch::new();
     let service = service(dir.path());
     block_on(async {
-        let refused = |answer: Value, text: &str| {
-            assert_eq!(answer["ok"], json!(false));
-            assert_eq!(answer["error"], json!(text), "{answer}");
-        };
-        refused(
-            service
-                .action(&json!("reset"), &json!({}), &json!(5))
-                .await
-                .unwrap(),
-            "Settings changed meanwhile. Check them and try again.",
+        let s = &service;
+        let late = call(s, "reset", json!({}), 5).await.unwrap();
+        assert_eq!(late["ok"], json!(false));
+        assert_eq!(
+            late["error"],
+            json!("Settings changed meanwhile. Check them and try again.")
         );
-        refused(
-            service
-                .action(&json!("nope"), &json!({}), &json!(0))
-                .await
-                .unwrap(),
-            "Unknown DeckyEQ action.",
-        );
-        refused(
-            service
-                .action(&json!("reset"), &json!([]), &json!(0))
-                .await
-                .unwrap(),
-            "Invalid request.",
-        );
-        refused(
-            service
-                .action(&json!("save"), &json!({}), &json!(0))
-                .await
-                .unwrap(),
-            "Built-in presets are read-only. Use Save as new… to keep your changes.",
-        );
-        refused(
-            service
-                .action(&json!(["edit"]), &json!({}), &json!(0))
-                .await
-                .unwrap(),
-            "Unknown DeckyEQ action.",
-        );
-        refused(
-            service.set_game(&json!("12x"), &Value::Null).await.unwrap(),
-            "Invalid game.",
-        );
-        for none in [json!(""), json!(0), Value::Null] {
-            let answer = service.set_game(&none, &json!("")).await.unwrap();
-            assert_eq!(answer["ok"], json!(true), "{none}");
-            assert_eq!(answer["state"]["game"], Value::Null);
+        let builtin = "Built-in presets are read-only. Use Save as new… to keep your changes.";
+        refused(s, "save", json!({}), builtin).await;
+        // Never sent by the panel: a bug, not a refusal, and nothing changes.
+        let before = s.data();
+        for (action, payload) in [
+            ("nope", json!({})),
+            ("enable", json!({"enabled": 1})),
+            ("rename", json!({})),
+        ] {
+            let e = call(s, action, payload, 0).await.unwrap_err();
+            assert!(!e.is_refusal(), "{action}: {e}");
         }
+        assert_eq!((s.data(), s.revision.get()), (before, 0));
+        let game = s.set_game("12x".into(), "").await.unwrap();
+        assert_eq!(game, json!({"ok": false, "error": "Invalid game."}));
+        let none = play(s, "").await;
+        assert_eq!(none["ok"], json!(true));
+        assert_eq!(none["state"]["game"], Value::Null);
     });
 }
 
@@ -149,8 +121,27 @@ fn handled_actions_match_the_panel() {
         include_str!("../../../src/shared.tsx"),
     ]
     .concat();
-    for name in HANDLERS.iter().chain(&["refresh", "export"]) {
+    // Renaming one must not silently change the panel's contract.
+    for (name, payload) in [
+        ("edit", json!({"eq": flat_eq(), "boost": 3})),
+        ("enable", json!({"enabled": true})),
+        ("output", json!({"target": "x", "speakers_only": true})),
+        ("select", json!({"id": "flat"})),
+        ("save_as", json!({"name": "Warm"})),
+        ("save", json!({})),
+        ("rename", json!({"id": "flat", "name": "Warm"})),
+        ("delete", json!({"id": "flat"})),
+        ("revert", json!({"id": "flat"})),
+        ("reset", json!({})),
+        ("import", json!({"path": "/x.json"})),
+        ("own_sound", json!({"enabled": true, "appid": "730"})),
+        ("forget_game", json!({"appid": "730"})),
+        ("refresh", json!({})),
+        ("export", json!({"all": true, "directory": "/x"})),
+    ] {
         assert!(code.contains(&format!("\"{name}\"")), "{name}");
+        let request = json!({"action": name, "payload": payload});
+        assert!(Action::deserialize(request).is_ok(), "{name}");
     }
 }
 
@@ -174,7 +165,7 @@ fn a_panic_in_a_monitor_pass_pauses_audio_and_monitoring_goes_on() {
     let dir = Scratch::new();
     let service = service(dir.path());
     // With EQ on, the pass runs a tool, and the fake tool panics.
-    service.data.borrow_mut()["enabled"] = json!(true);
+    service.data.borrow_mut().enabled = true;
     service.owed.set(true);
     block_on(async {
         let this = service.clone();
@@ -185,7 +176,7 @@ fn a_panic_in_a_monitor_pass_pauses_audio_and_monitoring_goes_on() {
             }
             sleep(0.1).await;
         }
-        assert_eq!(*service.phase.borrow(), "error");
+        assert_eq!(service.phase.get(), Phase::Error);
         assert!(service.error.borrow().is_some());
         assert!(!monitor.is_finished(), "the monitor goes on");
         service.closed.set(true);
@@ -214,7 +205,7 @@ fn slow_card(
 }
 
 fn on_disk(dir: &std::path::Path) -> Value {
-    Store::new(&dir.join("settings")).unwrap().load().unwrap()
+    full(&Store::new(&dir.join("settings")).unwrap().load().unwrap())
 }
 
 #[test]
@@ -225,14 +216,14 @@ fn a_slow_card_holds_up_neither_the_panel_nor_the_monitor() {
     block_on(async {
         let this = service.clone();
         let change = tokio::task::spawn_local(async move {
-            this.action(&json!("save_as"), &json!({"name": "Warm"}), &json!(0))
+            call(&this, "save_as", json!({"name": "Warm"}), 0)
                 .await
                 .unwrap()
         });
         starts.recv().await.unwrap();
         // The write is under way: the sound's lock is free for the monitor, which sees the new settings.
         drop(service.lock.try_lock().expect("free during the write"));
-        assert_eq!(service.data()["presets"].as_array().unwrap().len(), 1);
+        assert_eq!(service.data().presets.len(), 1);
         assert!(!change.is_finished());
         // Another change waits for its turn.
         assert!(service.changes.try_lock().is_err());
@@ -241,7 +232,7 @@ fn a_slow_card_holds_up_neither_the_panel_nor_the_monitor() {
     });
     assert!(!service.draft_dirty.get());
     service.store.borrow_mut().slow = None;
-    assert_eq!(on_disk(dir.path()), service.data());
+    assert_eq!(on_disk(dir.path()), data(&service));
 }
 
 #[test]
@@ -252,8 +243,7 @@ fn a_change_that_cannot_be_saved_is_undone() {
     let blocked = dir.path().join("blocked");
     std::fs::create_dir_all(blocked.join("x")).unwrap();
     service.store.borrow_mut().path = blocked;
-    let answer =
-        block_on(service.action(&json!("save_as"), &json!({"name": "Warm"}), &json!(0))).unwrap();
+    let answer = block_on(ask(&service, "save_as", json!({"name": "Warm"})));
     assert_eq!(
         answer["error"],
         json!("Settings could not be saved. Check free space.")
@@ -271,8 +261,7 @@ fn an_unload_during_a_slow_write_still_saves_the_change() {
     block_on(async {
         let this = service.clone();
         let change = tokio::task::spawn_local(async move {
-            this.action(&json!("save_as"), &json!({"name": "Warm"}), &json!(0))
-                .await
+            call(&this, "save_as", json!({"name": "Warm"}), 0).await
         });
         starts.recv().await.unwrap();
         // The loader's stop does not wait for the thread that hangs on the first write.
@@ -293,18 +282,18 @@ fn the_log_and_the_panel_never_get_a_bluetooth_address() {
     let service = service(dir.path());
     {
         let mut data = service.data.borrow_mut();
-        data["enabled"] = json!(true);
-        data["target"] = json!(format!("bluez_output.{ADDRESS}.1"));
+        data.enabled = true;
+        data.target = format!("bluez_output.{ADDRESS}.1");
     }
     service.connecting(); // at boot, before the audio session lists its outputs
-    assert_eq!(*service.phase.borrow(), "connecting");
+    assert_eq!(service.phase.get(), Phase::Connecting);
     assert!(
         !service.message.borrow().contains(ADDRESS),
         "{}",
         service.message.borrow()
     );
-    service.data.borrow_mut()["target"] = json!("alsa_output.speakers");
-    service.set_phase("off", "");
+    service.data.borrow_mut().target = "alsa_output.speakers".into();
+    service.set_phase(Phase::Off, "");
     service.connecting();
     assert_eq!(*service.message.borrow(), "Connecting to Speakers…");
 }
@@ -321,10 +310,28 @@ fn an_unexpected_error_reaches_the_panel_without_its_text() {
     });
 }
 
+/// As the panel calls it, with the revision it showed.
+async fn call(
+    service: &Rc<Service>,
+    action: &str,
+    payload: Value,
+    revision: i64,
+) -> Result<Value, Error> {
+    let payload = serde_json::from_value(payload).unwrap();
+    service.perform(action.into(), payload, revision).await
+}
+
+async fn play(service: &Rc<Service>, appid: &str) -> Value {
+    service.set_game(appid.into(), "Game").await.unwrap()
+}
+
+fn data(service: &Service) -> Value {
+    full(&service.data())
+}
+
 async fn ask(service: &Rc<Service>, action: &str, payload: Value) -> Value {
-    let revision = json!(service.revision.get());
-    let action = json!(action);
-    service.action(&action, &payload, &revision).await.unwrap()
+    let revision = service.revision.get();
+    call(service, action, payload, revision).await.unwrap()
 }
 
 async fn act(service: &Rc<Service>, action: &str, payload: Value) -> Value {
@@ -343,12 +350,6 @@ async fn refused(service: &Rc<Service>, action: &str, payload: Value, text: &str
     assert_eq!(service.data(), before, "{action}");
 }
 
-fn bass(gain: f64) -> Value {
-    let mut eq = flat_eq();
-    eq["bass"] = json!(gain);
-    eq
-}
-
 #[test]
 fn presets_are_saved_renamed_discarded_and_deleted() {
     let dir = Scratch::new();
@@ -357,18 +358,18 @@ fn presets_are_saved_renamed_discarded_and_deleted() {
         let s = &service;
         act(s, "edit", json!({"eq": bass(1.0)})).await;
         act(s, "reset", json!({})).await;
-        assert_eq!(s.data()["working"], flat_eq());
+        assert_eq!(data(s)["working"], flat_eq());
         act(s, "edit", json!({"eq": bass(2.0)})).await;
         act(s, "save_as", json!({"name": "Warm"})).await;
-        let id = s.data()["selected"].clone();
+        let id = data(s)["selected"].clone();
         act(s, "edit", json!({"eq": bass(3.0)})).await;
         act(s, "revert", json!({"id": id})).await;
-        assert_eq!(s.data()["working"], bass(2.0));
+        assert_eq!(data(s)["working"], bass(2.0));
         act(s, "edit", json!({"eq": bass(3.0)})).await;
         act(s, "save", json!({})).await;
-        assert_eq!(s.data()["presets"][0]["eq"], bass(3.0));
+        assert_eq!(data(s)["presets"][0]["eq"], bass(3.0));
         act(s, "rename", json!({"id": id, "name": " WARM "})).await; // its own name, in another case
-        assert_eq!(s.data()["presets"][0]["name"], json!("WARM"));
+        assert_eq!(data(s)["presets"][0]["name"], json!("WARM"));
         let taken = "A preset already uses that name.";
         refused(s, "rename", json!({"id": id, "name": "more BASS"}), taken).await;
 
@@ -379,11 +380,11 @@ fn presets_are_saved_renamed_discarded_and_deleted() {
         }
 
         // A game's sound that came from a deleted preset stays as it is.
-        s.set_game(&json!("730"), &json!("Game")).await.unwrap();
+        play(s, "730").await;
         act(s, "own_sound", json!({"enabled": true, "appid": "730"})).await;
-        s.set_game(&Value::Null, &json!("")).await.unwrap();
+        play(s, "").await;
         act(s, "delete", json!({"id": id})).await;
-        let data = s.data();
+        let data = data(s);
         assert_eq!(data["presets"], json!([]));
         assert_eq!(
             (&data["selected"], &data["working"]),
@@ -396,7 +397,7 @@ fn presets_are_saved_renamed_discarded_and_deleted() {
         );
         assert_eq!(on_disk(dir.path()), data);
 
-        for id in FACTORY_IDS {
+        for id in State::default().all_presets().map(|p| &p.id) {
             act(s, "select", json!({"id": id})).await;
             let renamed = "Built-in presets cannot be renamed.";
             refused(s, "rename", json!({"id": id, "name": "X"}), renamed).await;
@@ -414,17 +415,17 @@ fn deleting_a_preset_leaves_the_sounds_of_others_alone() {
         let s = &service;
         let other = json!({"id": "more-bass"});
         act(s, "save_as", json!({"name": "Warm"})).await;
-        let id = s.data()["selected"].clone();
-        s.set_game(&json!("730"), &json!("Game")).await.unwrap();
+        let id = data(s)["selected"].clone();
+        play(s, "730").await;
         act(s, "own_sound", json!({"enabled": true, "appid": "730"})).await;
         act(s, "select", other.clone()).await;
-        s.set_game(&Value::Null, &json!("")).await.unwrap();
+        play(s, "").await;
         act(s, "select", other).await;
-        s.set_game(&json!("440"), &json!("Game")).await.unwrap();
+        play(s, "440").await;
         act(s, "own_sound", json!({"enabled": true, "appid": "440"})).await;
         act(s, "select", json!({"id": id})).await;
         act(s, "delete", json!({"id": id})).await;
-        let data = s.data();
+        let data = data(s);
         assert_eq!(data["selected"], json!("flat"));
         assert_eq!(data["outside"]["selected"], json!("more-bass"));
         assert_eq!(data["games"]["730"]["selected"], json!("more-bass"));
@@ -455,11 +456,11 @@ fn only_the_legion_go_2_preset_sets_the_volume_boost() {
     let service = service(dir.path());
     block_on(async {
         act(&service, "select", json!({"id": "more-bass"})).await;
-        assert_eq!(service.data()["boost"], json!(0.0));
+        assert_eq!(data(&service)["boost"], json!(0.0));
         act(&service, "select", json!({"id": "legion-go-2"})).await;
-        assert_eq!(service.data()["boost"], json!(9.0));
+        assert_eq!(data(&service)["boost"], json!(9.0));
         act(&service, "select", json!({"id": "flat"})).await;
-        assert_eq!(service.data()["boost"], json!(9.0));
+        assert_eq!(data(&service)["boost"], json!(9.0));
     });
 }
 
@@ -470,7 +471,7 @@ fn a_game_sound_is_for_the_game_shown_and_can_be_forgotten_from_outside_it() {
     block_on(async {
         let s = &service;
         let changed = "The running game changed. Check the sound and try again.";
-        s.set_game(&json!("730"), &json!("Game")).await.unwrap();
+        play(s, "730").await;
         refused(
             s,
             "own_sound",
@@ -483,10 +484,8 @@ fn a_game_sound_is_for_the_game_shown_and_can_be_forgotten_from_outside_it() {
         // Sent for the everyday sound, as the panel showed it.
         refused(s, "reset", json!({"scope": ""}), changed).await;
         act(s, "edit", json!({"eq": bass(5.0), "scope": "730"})).await;
-        s.set_game(&Value::Null, &json!("")).await.unwrap();
-        let late = s
-            .action(&json!("reset"), &json!({}), &json!(everyday))
-            .await;
+        play(s, "").await;
+        let late = call(s, "reset", json!({}), everyday).await;
         assert_eq!(
             late.unwrap()["error"],
             json!("The game's sound was switched. Your change was not applied; try again.")
@@ -494,15 +493,15 @@ fn a_game_sound_is_for_the_game_shown_and_can_be_forgotten_from_outside_it() {
         act(s, "forget_game", json!({"appid": "730"})).await;
         let none = "That game has no sound of its own.";
         refused(s, "forget_game", json!({"appid": "730"}), none).await;
-        assert_eq!(s.data()["games"], json!({}));
+        assert_eq!(data(s)["games"], json!({}));
 
         // Forgotten while it runs: back to the everyday sound.
-        s.set_game(&json!("730"), &json!("Game")).await.unwrap();
+        play(s, "730").await;
         act(s, "own_sound", json!({"enabled": true, "appid": "730"})).await;
         act(s, "edit", json!({"eq": bass(5.0)})).await;
         act(s, "forget_game", json!({"appid": "730"})).await;
         assert_eq!(
-            (&s.data()["scope"], &s.data()["working"]),
+            (&data(s)["scope"], &data(s)["working"]),
             (&json!(""), &flat_eq())
         );
     });
@@ -521,26 +520,26 @@ fn an_exported_preset_comes_back_and_a_bad_file_changes_nothing() {
         let s = &service;
         let path = act(s, "export", json!({})).await["path"].clone();
         act(s, "import", json!({"path": path})).await; // Into an empty library.
-        assert_eq!(s.data()["presets"][0]["eq"], flat_eq());
-        s.data.borrow_mut()["presets"] = json!([]);
+        assert_eq!(data(s)["presets"][0]["eq"], flat_eq());
+        s.data.borrow_mut().presets.clear();
 
         act(s, "edit", json!({"eq": bass(2.0)})).await;
         act(s, "save_as", json!({"name": "Warm"})).await;
         act(s, "edit", json!({"eq": bass(3.0)})).await; // The sound as it is now, not as saved.
         let path = act(s, "export", json!({})).await["path"].clone();
         let bank = act(s, "export", json!({"all": true})).await["path"].clone();
-        let working = s.data()["working"].clone();
+        let working = data(s)["working"].clone();
         let answer = act(s, "import", json!({"path": path})).await;
         assert_eq!(
             answer["message"],
             json!("Imported 1 preset. Select one to hear it.")
         );
-        let data = s.data();
-        assert_eq!(data["presets"][1]["eq"], bass(3.0));
-        assert_ne!(data["presets"][1]["name"], json!("Warm"));
-        assert_eq!(data["working"], working);
+        let now = data(s);
+        assert_eq!(now["presets"][1]["eq"], bass(3.0));
+        assert_ne!(now["presets"][1]["name"], json!("Warm"));
+        assert_eq!(now["working"], working);
         act(s, "import", json!({"path": bank})).await;
-        assert_eq!(s.data()["presets"][2]["eq"], bass(2.0));
+        assert_eq!(data(s)["presets"][2]["eq"], bass(2.0));
 
         let bad = home.join("bad.json");
         std::fs::write(&bad, "{").unwrap();
@@ -551,10 +550,9 @@ fn an_exported_preset_comes_back_and_a_bad_file_changes_nothing() {
 
         act(s, "save_as", json!({"name": "Two"})).await;
         let bank = act(s, "export", json!({"all": true})).await["path"].clone();
-        let more =
-            || create_preset(&mut s.data.borrow_mut(), Some(&json!("More")), &flat_eq()).unwrap();
-        while s.data()["presets"].as_array().unwrap().len() < MAX_PRESETS - 1 {
-            more();
+        while s.data().presets.len() < MAX_PRESETS - 1 {
+            let mut data = s.data.borrow_mut();
+            data.create_preset("More", EqSettings::flat()).unwrap();
         }
         let room = "This file has 4 presets; there is room for 1.";
         refused(s, "import", json!({"path": bank}), room).await;
@@ -582,10 +580,10 @@ fn without_audio_the_presets_still_work_and_eq_says_why_it_cannot() {
     .unwrap();
     block_on(async {
         service.start().await;
-        assert_eq!(*service.phase.borrow(), "unavailable");
+        assert_eq!(service.phase.get(), Phase::Unavailable);
         service.owed.set(true); // A short wait.
         service.watch_once().await.unwrap();
-        assert_eq!(*service.phase.borrow(), "unavailable");
+        assert_eq!(service.phase.get(), Phase::Unavailable);
         act(&service, "edit", json!({"eq": bass(2.0)})).await;
         act(&service, "save_as", json!({"name": "Warm"})).await;
         let on = json!({"enabled": true});

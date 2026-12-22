@@ -11,9 +11,9 @@ use std::time::Duration;
 
 use dk::Error;
 use dk::plugin::{error, info};
-use dk::rpc::{fail, with};
+use dk::rpc::{fail, ok, with};
 use dk::update::{Config, Updates};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::sync::Notify;
 
 use crate::runtime::{self, Runtime};
@@ -38,15 +38,15 @@ pub fn env_path(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// The plugin between calls (`self` of main.py's Plugin).
+/// The plugin between calls.
 pub struct Eq {
     plugin_dir: PathBuf,
     home: PathBuf,
     settings: PathBuf,
     version: String,
-    pub updates: Updates,
+    updates: Updates,
     service: RefCell<Option<Rc<Service>>>,
-    /// `_ready` exists: a start has begun.
+    /// A start has begun.
     started: Cell<bool>,
     ready: Cell<bool>,
     ready_notify: Notify,
@@ -83,7 +83,7 @@ impl Eq {
         }
     }
 
-    /// `_main`: settle a DeckyEQ 1.0 journal, load the settings, start the audio.
+    /// Settles a DeckyEQ 1.0 journal, loads the settings, starts the audio.
     pub async fn start(self: &Rc<Self>) {
         self.started.set(true);
         // In its own task: a panic (a bug) fails the start like any other error, so calls never wait for it.
@@ -141,12 +141,12 @@ impl Eq {
             self.version,
             std::process::id(),
             uid(),
-            service.phase.borrow()
+            service.phase.get()
         );
         Ok(())
     }
 
-    /// `_wait()`: the service once started, else the refusal; a refusal with `starting` asks to try again soon.
+    /// The service once started, else the refusal; a refusal with `starting` asks to try again soon.
     pub async fn wait(&self) -> Result<Rc<Service>, Value> {
         // The loader can deliver a panel call before the start begins.
         for _ in 0..100 {
@@ -177,7 +177,45 @@ impl Eq {
         ))
     }
 
-    /// `_unload`: end the audio at once; unsaved slider edits are kept.
+    /// The panel's state; polled.
+    pub async fn get_status(self: Rc<Self>, (): ()) -> Result<Value, Error> {
+        Ok(match self.wait().await {
+            Ok(service) => ok(Some(service.snapshot())),
+            Err(refusal) => refusal,
+        })
+    }
+
+    /// A change of the settings: the action, its payload and the revision the panel showed.
+    pub async fn perform(
+        self: Rc<Self>,
+        (action, payload, revision): (String, Map<String, Value>, i64),
+    ) -> Result<Value, Error> {
+        match self.wait().await {
+            Ok(service) => service.perform(action, payload, revision).await,
+            Err(refusal) => Ok(refusal),
+        }
+    }
+
+    pub async fn set_game(self: Rc<Self>, (appid, name): (String, String)) -> Result<Value, Error> {
+        match self.wait().await {
+            Ok(service) => service.set_game(appid, &name).await,
+            Err(refusal) => Ok(refusal),
+        }
+    }
+
+    /// Called by the button and by the panel's own daily check.
+    pub async fn updates_check(self: Rc<Self>, (): ()) -> Result<Value, Error> {
+        Ok(self.updates.check(true).await)
+    }
+
+    pub async fn updates_download(
+        self: Rc<Self>,
+        (expected_version,): (String,),
+    ) -> Result<Value, Error> {
+        Ok(self.updates.download(&expected_version).await)
+    }
+
+    /// Ends the audio at once; unsaved slider edits are kept.
     pub async fn unload(&self) {
         self.unloading.set(true);
         self.updates.close();

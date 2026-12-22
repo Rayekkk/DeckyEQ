@@ -2,20 +2,18 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
-//! One fixed stereo graph, with runtime controls instead of graph replacement (DeckyEQ 1.x `deckyeq/graph.py`).
+//! One fixed stereo graph, with runtime controls instead of graph replacement.
 //!
-//! The arithmetic is Python's step for step (the same operations in the same order, `sum()` with its compensation,
-//! `round(x, 4)`), so the automatic headroom, and with it the level the filter plays at, is the same number.
+//! The arithmetic is DeckyEQ 1.x's step for step (the same operations in the same order, a compensated sum, rounding
+//! to four places), so the automatic headroom, and with it the level the filter plays at, is the same number.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
-use dk::Error;
 use serde_json::{Map, Value, json};
 
-use crate::model::{self, flat_eq, limit, validate_eq};
-use crate::py;
+use crate::model::{EqSettings, FilterKind, LIMITS};
 
 /// Steam lists a virtual sink by its node name, as it has no sound card name.
 pub const SINK_NAME: &str = "DeckyEQ";
@@ -23,10 +21,11 @@ pub const SINK_NAME: &str = "DeckyEQ";
 pub const LEGACY_SINK_NAME: &str = "deckyeq.sink";
 pub const PLAYBACK_NAME: &str = "deckyeq.playback";
 const SHELF_Q: f64 = std::f64::consts::FRAC_1_SQRT_2; // 2 ** -0.5, the same double
-const VARIANTS: [(&str, &str); 3] = [
-    ("peaking", ""),
-    ("lowshelf", "_low"),
-    ("highshelf", "_high"),
+/// The filters of a band: the type each plays, its node's suffix and its label in PipeWire.
+const VARIANTS: [(FilterKind, &str, &str); 3] = [
+    (FilterKind::Peaking, "", "bq_peaking"),
+    (FilterKind::Lowshelf, "_low", "bq_lowshelf"),
+    (FilterKind::Highshelf, "_high", "bq_highshelf"),
 ];
 const CHANNELS: [&str; 2] = ["l", "r"];
 /// The input level in dB, including headroom; the stage glides it.
@@ -40,15 +39,38 @@ const RATES: [f64; 12] = [
     176400.0, 192000.0,
 ];
 
-fn rate() -> f64 {
-    limit("sample_rate")
-}
-
 fn nyquist() -> f64 {
-    rate() / 2.0
+    LIMITS.sample_rate / 2.0
 }
 
-/// Check points 1/24 octave apart from 10 Hz (`GRID`).
+/// `values` added up with Neumaier's compensation, which is added at the end only when it is non-zero and finite.
+fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
+    let mut values = values.into_iter();
+    let Some(mut total) = values.next() else {
+        return 0.0;
+    };
+    let mut c = 0.0;
+    for x in values {
+        let t = total + x;
+        if total.abs() >= x.abs() {
+            c += (total - t) + x;
+        } else {
+            c += (x - t) + total;
+        }
+        total = t;
+    }
+    if c != 0.0 && c.is_finite() {
+        total += c;
+    }
+    total
+}
+
+/// `x` rounded to four decimal places: the closest one to its exact binary value.
+fn round4(x: f64) -> f64 {
+    format!("{x:.4}").parse().expect("a formatted float")
+}
+
+/// Check points 1/24 octave apart from 10 Hz.
 fn grid() -> Vec<f64> {
     let count = (24.0 * (nyquist() / 10.0).log2()) as usize + 1;
     (0..count)
@@ -56,7 +78,7 @@ fn grid() -> Vec<f64> {
         .collect()
 }
 
-/// `(sqrt(5) - 1) / 2`.
+/// The golden ratio less one.
 fn golden() -> f64 {
     (5f64.sqrt() - 1.0) / 2.0
 }
@@ -68,26 +90,27 @@ enum Design {
     Biquad([f64; 3], [f64; 3]),
 }
 
-/// PipeWire's RBJ-cookbook biquad (`biquad(kind, freq, q, gain)`).
-fn biquad(kind: &str, freq: f64, q: f64, gain: f64) -> Design {
+/// PipeWire's RBJ-cookbook biquad.
+fn biquad(kind: FilterKind, freq: f64, q: f64, gain: f64) -> Design {
     if gain == 0.0 {
         return Design::Constant(0.0);
     }
     let w = freq / nyquist();
     if !(0.0 < w && w < 1.0) {
         // PipeWire clamps the frequency; at 0 Hz or Nyquist the filter is a constant gain.
-        let constant = (kind == "lowshelf" && w >= 1.0) || (kind == "highshelf" && w <= 0.0);
+        let constant = (kind == FilterKind::Lowshelf && w >= 1.0)
+            || (kind == FilterKind::Highshelf && w <= 0.0);
         return Design::Constant(if constant { gain } else { 0.0 });
     }
     let (a, w0) = (10f64.powf(gain / 40.0), PI * w);
     let (alpha, k) = (w0.sin() / (2.0 * q), w0.cos());
     let s = 2.0 * a.sqrt() * alpha;
     match kind {
-        "peaking" => Design::Biquad(
+        FilterKind::Peaking => Design::Biquad(
             [1.0 + alpha * a, -2.0 * k, 1.0 - alpha * a],
             [1.0 + alpha / a, -2.0 * k, 1.0 - alpha / a],
         ),
-        "lowshelf" => Design::Biquad(
+        FilterKind::Lowshelf => Design::Biquad(
             [
                 a * ((a + 1.0) - (a - 1.0) * k + s),
                 2.0 * a * ((a - 1.0) - (a + 1.0) * k),
@@ -99,7 +122,7 @@ fn biquad(kind: &str, freq: f64, q: f64, gain: f64) -> Design {
                 (a + 1.0) + (a - 1.0) * k - s,
             ],
         ),
-        _ => Design::Biquad(
+        FilterKind::Highshelf => Design::Biquad(
             [
                 a * ((a + 1.0) + (a - 1.0) * k + s),
                 -2.0 * a * ((a - 1.0) + (a + 1.0) * k),
@@ -119,7 +142,7 @@ fn gain_db(design: &Design, hz: f64) -> f64 {
         Design::Constant(gain) => return *gain,
         Design::Biquad(num, den) => (num, den),
     };
-    let omega = 2.0 * PI * hz / rate();
+    let omega = 2.0 * PI * hz / LIMITS.sample_rate;
     let power = |c: &[f64; 3]| {
         let re = c[0] + c[1] * omega.cos() + c[2] * (2.0 * omega).cos();
         let im = c[1] * omega.sin() + c[2] * (2.0 * omega).sin();
@@ -128,14 +151,14 @@ fn gain_db(design: &Design, hz: f64) -> f64 {
     10.0 * (power(num) / power(den)).log10()
 }
 
-/// A filter as `peak_gain` lists it: (type, frequency, q, gain).
-type Filter = (&'static str, f64, f64, f64);
+/// A filter as [`peak_gain`] lists it: (type, frequency, q, gain).
+type Filter = (FilterKind, f64, f64, f64);
 
-/// A filter list as `_peak`'s cache key: the floats by their bits.
-type PeakKey = Vec<(&'static str, u64, u64, u64)>;
+/// A filter list as [`peak`]'s cache key: the floats by their bits.
+type PeakKey = Vec<(FilterKind, u64, u64, u64)>;
 
 thread_local! {
-    /// `functools.lru_cache` of `_peak`: the panel asks for the same curve again and again.
+    /// The panel asks for the same curve again and again.
     static PEAKS: RefCell<HashMap<PeakKey, f64>> = RefCell::new(HashMap::new());
 }
 
@@ -148,7 +171,7 @@ fn peak(filters: &[Filter]) -> f64 {
         return found;
     }
     let designs: Vec<Design> = filters.iter().map(|f| biquad(f.0, f.1, f.2, f.3)).collect();
-    let total = |hz: f64| py::sum(designs.iter().map(|d| gain_db(d, hz)));
+    let total = |hz: f64| sum(designs.iter().map(|d| gain_db(d, hz)));
     let nyquist = nyquist();
     let mut points = vec![0.0, nyquist];
     points.extend(grid());
@@ -161,7 +184,7 @@ fn peak(filters: &[Filter]) -> f64 {
     points.sort_by(f64::total_cmp);
     points.dedup();
     let values: Vec<f64> = points.iter().map(|&hz| total(hz)).collect();
-    let mut best = values.iter().copied().fold(f64::NEG_INFINITY, py::max);
+    let mut best = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let golden = golden();
     for i in 1..points.len() - 1 {
         if values[i] >= values[i - 1] && values[i] >= values[i + 1] {
@@ -180,7 +203,7 @@ fn peak(filters: &[Filter]) -> f64 {
                     fc = total(c);
                 }
             }
-            best = py::max(py::max(best, fc), fd);
+            best = best.max(fc).max(fd);
         }
     }
     PEAKS.with(|p| {
@@ -193,44 +216,26 @@ fn peak(filters: &[Filter]) -> f64 {
     best
 }
 
-fn kind_of(value: &Value) -> &'static str {
-    match value.as_str() {
-        Some("lowshelf") => "lowshelf",
-        Some("highshelf") => "highshelf",
-        _ => "peaking",
-    }
-}
-
-fn f(value: &Value) -> f64 {
-    py::number(value).unwrap_or_default()
-}
-
-/// `peak_gain(eq)`: the highest gain, in dB, of all filters together (bands and tone shelves; not the preamp).
-pub fn peak_gain(eq: &Value) -> f64 {
-    let mut filters: Vec<Filter> = eq["bands"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|b| f(&b["gain"]) != 0.0)
-        .map(|b| {
-            (
-                kind_of(&b["type"]),
-                f(&b["frequency"]),
-                f(&b["q"]),
-                f(&b["gain"]),
-            )
-        })
+/// The highest gain, in dB, of all filters together (bands and tone shelves; not the preamp).
+pub fn peak_gain(eq: &EqSettings) -> f64 {
+    let mut filters: Vec<Filter> = eq
+        .bands
+        .iter()
+        .map(|b| (b.kind, b.frequency, b.q, b.gain))
         .collect();
-    let shelves = [
-        ("lowshelf", limit("bass_frequency"), SHELF_Q, f(&eq["bass"])),
-        (
-            "highshelf",
-            limit("treble_frequency"),
-            SHELF_Q,
-            f(&eq["treble"]),
-        ),
-    ];
-    filters.extend(shelves.into_iter().filter(|s| s.3 != 0.0));
+    filters.push((
+        FilterKind::Lowshelf,
+        LIMITS.bass_frequency,
+        SHELF_Q,
+        eq.bass,
+    ));
+    filters.push((
+        FilterKind::Highshelf,
+        LIMITS.treble_frequency,
+        SHELF_Q,
+        eq.treble,
+    ));
+    filters.retain(|f| f.3 != 0.0);
     if filters.is_empty() {
         0.0
     } else {
@@ -238,49 +243,43 @@ pub fn peak_gain(eq: &Value) -> f64 {
     }
 }
 
-/// `headroom(eq)`: the level drops by the part of the filters' combined peak above the limiter's allowance; it never
-/// takes back the input level, the volume boost or stereo widening. (compensation, effective_preamp).
-pub fn headroom(eq: &Value) -> (f64, f64) {
-    let preamp = f(&eq["preamp"]);
-    let excess = peak_gain(eq) + py::min(0.0, preamp) - limit("limiter_allowance");
-    let mut compensation = if excess > 0.0 { -excess } else { 0.0 };
-    // The stage cannot go below MUTED: report what is really applied.
-    compensation = py::max(compensation, MUTED - preamp);
-    (py::round4(compensation), py::round4(preamp + compensation))
+/// The level drops by the part of the filters' combined peak above the limiter's allowance; it never takes back the
+/// input level, the volume boost or stereo widening. Both in dB.
+#[derive(Debug, PartialEq)]
+pub struct Headroom {
+    pub compensation: f64,
+    /// The input level with the compensation.
+    pub effective_preamp: f64,
 }
 
-/// `headroom(eq)` as the panel gets it.
-pub fn headroom_json(eq: &Value) -> Map<String, Value> {
-    let (compensation, effective) = headroom(eq);
-    let mut map = Map::new();
-    map.insert("compensation".into(), json!(compensation));
-    map.insert("effective_preamp".into(), json!(effective));
-    map
+pub fn headroom(eq: &EqSettings) -> Headroom {
+    let excess = peak_gain(eq) + eq.preamp.min(0.0) - LIMITS.limiter_allowance;
+    let compensation = if excess > 0.0 { -excess } else { 0.0 };
+    // The stage cannot go below MUTED: report what is really applied.
+    let compensation = compensation.max(MUTED - eq.preamp);
+    Headroom {
+        compensation: round4(compensation),
+        effective_preamp: round4(eq.preamp + compensation),
+    }
 }
 
 /// Live controls in their order: every filter once per channel, then the stereo stage.
 pub type Controls = Vec<(String, f64)>;
 
-/// `controls(eq, boost)`.
-pub fn controls(eq: &Value, boost: f64) -> Result<Controls, Error> {
-    let eq = validate_eq(Some(eq), false)?;
+pub fn controls(eq: &EqSettings, boost: f64) -> Controls {
     let mut mono: Vec<(String, f64)> = vec![
-        ("bass:Freq".into(), limit("bass_frequency")),
+        ("bass:Freq".into(), LIMITS.bass_frequency),
         ("bass:Q".into(), SHELF_Q),
-        ("bass:Gain".into(), f(&eq["bass"])),
-        ("treble:Freq".into(), limit("treble_frequency")),
+        ("bass:Gain".into(), eq.bass),
+        ("treble:Freq".into(), LIMITS.treble_frequency),
         ("treble:Q".into(), SHELF_Q),
-        ("treble:Gain".into(), f(&eq["treble"])),
+        ("treble:Gain".into(), eq.treble),
     ];
-    for (i, band) in eq["bands"].as_array().expect("bands").iter().enumerate() {
-        for (kind, suffix) in VARIANTS {
-            let gain = if band["type"] == kind {
-                f(&band["gain"])
-            } else {
-                0.0
-            };
-            mono.push((format!("band{i}{suffix}:Freq"), f(&band["frequency"])));
-            mono.push((format!("band{i}{suffix}:Q"), f(&band["q"])));
+    for (i, band) in eq.bands.iter().enumerate() {
+        for (kind, suffix, _) in VARIANTS {
+            let gain = if band.kind == kind { band.gain } else { 0.0 };
+            mono.push((format!("band{i}{suffix}:Freq"), band.frequency));
+            mono.push((format!("band{i}{suffix}:Q"), band.q));
             mono.push((format!("band{i}{suffix}:Gain"), gain));
         }
     }
@@ -291,17 +290,17 @@ pub fn controls(eq: &Value, boost: f64) -> Result<Controls, Error> {
             result.push((format!("{node}_{c}:{port}"), value));
         }
     }
-    result.push((LEVEL.into(), headroom(&eq).1));
-    result.push(("stage:width".into(), f(&eq["width"])));
+    result.push((LEVEL.into(), headroom(eq).effective_preamp));
+    result.push(("stage:width".into(), eq.width));
     result.push(("stage:gain".into(), boost));
-    Ok(result)
+    result
 }
 
 pub fn get(controls: &Controls, key: &str) -> Option<f64> {
     controls.iter().find(|(k, _)| k == key).map(|(_, v)| *v)
 }
 
-/// `json.dumps(control_payload(values))`: SPA_PROP_params is a struct of alternating names and values.
+/// The text for pw-cli: SPA_PROP_params is a struct of alternating names and values.
 pub fn control_payload(values: &[(String, f64)]) -> String {
     let params: Vec<Value> = values
         .iter()
@@ -312,26 +311,20 @@ pub fn control_payload(values: &[(String, f64)]) -> String {
 
 /// Controls that leave the sound as it is: the filter starts and ends here.
 pub fn neutral() -> Controls {
-    controls(&flat_eq(), 0.0).expect("flat is valid")
+    controls(&EqSettings::flat(), 0.0)
 }
 
-/// `filter_config(eq, target, owner, stage, boost)`: PipeWire's configuration of the filter process.
-pub fn filter_config(
-    eq: &Value,
-    target: &str,
-    owner: &str,
-    stage: &str,
-    boost: f64,
-) -> Result<Value, Error> {
-    let values = controls(eq, boost)?;
+/// PipeWire's configuration of the filter process.
+pub fn filter_config(eq: &EqSettings, target: &str, owner: &str, stage: &str, boost: f64) -> Value {
+    let values = controls(eq, boost);
     // Each slot has three serial native filters; inactive types have 0 dB gain, so a type change is a live update.
-    let mut specs: Vec<(String, String)> = vec![("bass".into(), "bq_lowshelf".into())];
-    for i in 0..model::frequencies().len() {
-        for (kind, suffix) in VARIANTS {
-            specs.push((format!("band{i}{suffix}"), format!("bq_{kind}")));
+    let mut specs = vec![("bass".to_owned(), "bq_lowshelf")];
+    for i in 0..eq.bands.len() {
+        for (_, suffix, label) in VARIANTS {
+            specs.push((format!("band{i}{suffix}"), label));
         }
     }
-    specs.push(("treble".into(), "bq_highshelf".into()));
+    specs.push(("treble".to_owned(), "bq_highshelf"));
     let control = |node: &str| -> Map<String, Value> {
         let prefix = format!("{node}:");
         values
@@ -356,15 +349,15 @@ pub fn filter_config(
         links.push(json!({"output": format!("treble_{c}:Out"), "input": format!("stage:in_{c}")}));
     }
     let mut stage_control = control("stage");
-    stage_control.insert("ceiling".into(), json!(limit("limiter_ceiling")));
-    stage_control.insert("release".into(), json!(limit("limiter_release")));
+    stage_control.insert("ceiling".into(), json!(LIMITS.limiter_ceiling));
+    stage_control.insert("release".into(), json!(LIMITS.limiter_release));
     nodes.push(
         json!({"type": "ladspa", "name": "stage", "plugin": stage, "label": "deckyeq_stage",
                       "control": stage_control}),
     );
     let inputs: Vec<String> = CHANNELS.iter().map(|c| format!("bass_{c}:In")).collect();
     let outputs: Vec<String> = CHANNELS.iter().map(|c| format!("stage:out_{c}")).collect();
-    Ok(json!({
+    json!({
     "context.properties": {"core.daemon": false, "log.level": 1},
     "context.spa-libs": {"audio.convert.*": "audioconvert/libspa-audioconvert", "support.*": "support/libspa-support"},
     "context.modules": [
@@ -386,14 +379,14 @@ pub fn filter_config(
             "playback.props": {"node.name": PLAYBACK_NAME, "node.description": "DeckyEQ Playback",
                                "media.name": "DeckyEQ Playback", "deckyeq.owner": owner,
                                "node.passive": true}
-        }}]}))
+        }}]})
 }
 
 fn object(value: Option<&Value>) -> Option<&Map<String, Value>> {
     value.and_then(Value::as_object)
 }
 
-/// `read_controls(node)`: the node's Props as numbers (pw-dump writes SPA structs as a dict or a flat list).
+/// The node's Props as numbers (pw-dump writes SPA structs as a dict or a flat list).
 pub fn read_controls(node: &Value) -> Controls {
     let mut result = Controls::new();
     let props = object(Some(node))
@@ -411,10 +404,7 @@ pub fn read_controls(node: &Value) -> Controls {
             _ => continue,
         };
         for (key, value) in items {
-            // a marked non-finite float is a string here, so math.isfinite is kept too
-            if let (Some(key), Some(number)) =
-                (key, value.as_number().and_then(serde_json::Number::as_f64))
-            {
+            if let (Some(key), Some(number)) = (key, value.as_f64()) {
                 match result.iter_mut().find(|(k, _)| k == key) {
                     Some(entry) => entry.1 = number,
                     None => result.push((key.to_owned(), number)),
@@ -425,12 +415,12 @@ pub fn read_controls(node: &Value) -> Controls {
     result
 }
 
-fn close(a: f64, v: f64) -> bool {
-    // pw-dump prints SPA floats with six decimal places: half a final decimal unit.
-    py::isclose(a, v, 2e-5, 5.1e-7)
+/// pw-dump prints SPA floats with six decimal places: within half a final decimal unit.
+fn close(a: f64, b: f64) -> bool {
+    a == b || (a - b).abs() <= (2e-5 * a.abs().max(b.abs())).max(5.1e-7)
 }
 
-/// `same_controls(actual, expected)`: PipeWire clamps every filter's Freq to the graph's sample rate.
+/// Whether the filter has the controls it should: PipeWire clamps every filter's Freq to the graph's sample rate.
 pub fn same_controls(actual: &Controls, expected: &Controls) -> bool {
     let mut rate = f64::INFINITY;
     for (k, v) in expected {
@@ -439,7 +429,7 @@ pub fn same_controls(actual: &Controls, expected: &Controls) -> bool {
             && a < *v
             && !close(a, *v)
         {
-            rate = py::min(rate, a);
+            rate = rate.min(a);
         }
     }
     if !RATES.contains(&rate) {
@@ -450,7 +440,7 @@ pub fn same_controls(actual: &Controls, expected: &Controls) -> bool {
             close(
                 a,
                 if k.ends_with(":Freq") {
-                    py::min(*v, rate)
+                    v.min(rate)
                 } else {
                     *v
                 },

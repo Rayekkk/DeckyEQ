@@ -7,7 +7,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::tests::Scratch;
-use crate::tests::{any_json, generated};
+use crate::tests::{any_json, bass, generated, read_eq};
 
 fn runtime(dir: &Path) -> Runtime {
     let mut runtime = Runtime::new(&dir.join("runtime"), dir).unwrap();
@@ -76,9 +76,7 @@ fn a_boost_lowers_the_level_before_the_filters_change() {
     let dir = Scratch::new();
     let runtime = runtime(dir.path());
     let (node, writes) = fake_node(&runtime, &neutral());
-    let mut eq = flat_eq();
-    eq["bass"] = json!(9);
-    let expected = controls(&eq, 0.0).unwrap();
+    let expected = controls(&read_eq(&bass(9.0)), 0.0);
     let level = graph::get(&expected, LEVEL).unwrap();
     assert!(level < 0.0);
     block_on(runtime.write(&expected, false)).unwrap();
@@ -94,9 +92,8 @@ fn a_boost_lowers_the_level_before_the_filters_change() {
 fn a_cut_raises_the_level_only_after_the_filters_are_confirmed() {
     let dir = Scratch::new();
     let runtime = runtime(dir.path());
-    let mut eq = flat_eq();
-    eq["bass"] = json!(9);
-    let (_, writes) = fake_node(&runtime, &controls(&eq, 0.0).unwrap());
+    let eq = read_eq(&bass(9.0));
+    let (_, writes) = fake_node(&runtime, &controls(&eq, 0.0));
     block_on(runtime.write(&neutral(), false)).unwrap();
     let writes = writes.borrow();
     assert_eq!(writes.len(), 2);
@@ -108,9 +105,8 @@ fn a_cut_raises_the_level_only_after_the_filters_are_confirmed() {
 fn a_readback_that_disagrees_fails_without_raising_the_level() {
     let dir = Scratch::new();
     let runtime = runtime(dir.path());
-    let mut eq = flat_eq();
-    eq["bass"] = json!(9);
-    let (node, writes) = fake_node(&runtime, &controls(&eq, 0.0).unwrap());
+    let eq = read_eq(&bass(9.0));
+    let (node, writes) = fake_node(&runtime, &controls(&eq, 0.0));
     let stuck = node.borrow().clone();
     let fake = runtime.fake.borrow().clone().unwrap();
     *runtime.fake.borrow_mut() = Some(Rc::new(move |tool: &str, args: &[String]| {
@@ -140,9 +136,7 @@ fn a_readback_from_another_node_confirms_nothing() {
         }
         fake(tool, args)
     }));
-    let mut eq = flat_eq();
-    eq["bass"] = json!(9);
-    let expected = controls(&eq, 0.0).unwrap();
+    let expected = controls(&read_eq(&bass(9.0)), 0.0);
     assert!(block_on(runtime.write(&expected, false)).is_err());
 }
 
@@ -175,7 +169,7 @@ fn outputs_are_real_sinks_only() {
     ]);
     let outputs = normalize_sinks(&sinks).unwrap();
     assert_eq!(
-        dk::json::dumps(&Value::Array(outputs), None),
+        dk::json::dumps(&json!(outputs), None),
         r#"[{"name": "alsa_output.pci.analog-stereo", "description": "Speakers", "port": "analog-output-speaker", "speaker": true}, {"name": "bluez_output.AA", "description": "bluez_output.AA", "port": "headset-output", "speaker": false}]"#
     );
     assert!(normalize_sinks(&json!({})).is_err());
@@ -381,12 +375,6 @@ mod processes {
         (runtime, calls)
     }
 
-    fn bass(gain: f64) -> Value {
-        let mut eq = flat_eq();
-        eq["bass"] = json!(gain);
-        eq
-    }
-
     #[test]
     fn an_edit_reads_the_filter_first_only_when_its_state_is_not_known() {
         let dir = Scratch::new();
@@ -394,7 +382,10 @@ mod processes {
             let (runtime, calls) = playing(dir.path());
             let first = async |gain: f64| {
                 calls.borrow_mut().clear();
-                runtime.apply(&bass(gain), 0.0, 0.0).await.unwrap();
+                runtime
+                    .apply(&read_eq(&bass(gain)), 0.0, 0.0)
+                    .await
+                    .unwrap();
                 assert_eq!(calls.borrow().last().unwrap(), "pw-dump", "read back");
                 calls.borrow()[0].clone()
             };
@@ -421,14 +412,17 @@ mod processes {
             let (runtime, calls) = playing(dir.path());
             let read = now() - 10.0;
             runtime.st.borrow_mut().verified_at = read;
-            runtime.apply(&flat_eq(), 15.0, 0.0).await.unwrap();
+            runtime.apply(&EqSettings::flat(), 15.0, 0.0).await.unwrap();
             assert!(calls.borrow().is_empty());
             // Not put off: it counts from the last real readback.
             assert_eq!(runtime.st.borrow().verified_at, read);
             runtime.st.borrow_mut().verified_at = now() - 20.0;
-            runtime.apply(&flat_eq(), 15.0, 0.0).await.unwrap();
+            runtime.apply(&EqSettings::flat(), 15.0, 0.0).await.unwrap();
             assert_eq!(*calls.borrow(), ["pw-dump"]);
-            runtime.apply(&bass(4.0), 15.0, 0.0).await.unwrap();
+            runtime
+                .apply(&read_eq(&bass(4.0)), 15.0, 0.0)
+                .await
+                .unwrap();
             assert!(calls.borrow().contains(&"pw-cli".to_owned()));
         });
     }
@@ -715,9 +709,7 @@ fn a_suspended_filter_takes_the_settings_and_is_checked_once_audio_flows() {
     let runtime = runtime(dir.path());
     let start = neutral();
     let (node, writes) = fake_node(&runtime, &start);
-    let mut eq = flat_eq();
-    eq["bass"] = json!(4.0);
-    let expected = controls(&eq, 0.0).unwrap();
+    let expected = controls(&read_eq(&bass(4.0)), 0.0);
     node.borrow_mut()["info"]["state"] = json!("suspended");
     block_on(runtime.write(&expected, false)).unwrap();
     assert_eq!(writes.borrow().len(), 1); // Silent, so no steps.
@@ -783,8 +775,10 @@ proptest! {
         let (before, shown_before): (Vec<_>, Vec<_>) = before.into_iter().unzip();
         let (after, shown_after): (Vec<_>, Vec<_>) = after.into_iter().unzip();
         let shown_odd = normalize_sinks(&json!([odd])).unwrap();
+        let shown_odd: Vec<Value> = shown_odd.iter().map(|o| json!(o)).collect();
         let text = dk::json::dumps(&Value::Array([before, vec![odd], after].concat()), None);
-        let read = normalize_sinks(&pyjson::loads(&text).unwrap()).unwrap();
+        let read = normalize_sinks(&serde_json::from_str(&text).unwrap()).unwrap();
+        let read: Vec<Value> = read.iter().map(|o| json!(o)).collect();
         prop_assert_eq!(read, [shown_before, shown_odd, shown_after].concat());
     }
 }

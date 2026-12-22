@@ -5,7 +5,7 @@
 use proptest::prelude::*;
 
 use super::*;
-use crate::tests::{any_json, generated};
+use crate::tests::{any_json, bass, flat_eq, generated, read_eq};
 
 #[test]
 fn the_headroom_parity_vectors_match_bit_for_bit() {
@@ -15,13 +15,21 @@ fn the_headroom_parity_vectors_match_bit_for_bit() {
     let cases = fixture["headroom"].as_array().unwrap();
     assert!(cases.len() > 60);
     for case in cases {
-        let (compensation, effective) = headroom(&case["eq"]);
+        let mut eq = read_eq(&case["eq"]);
+        for (band, given) in eq
+            .bands
+            .iter_mut()
+            .zip(case["eq"]["bands"].as_array().unwrap())
+        {
+            band.q = given["q"].as_f64().unwrap(); // some are more than a shelf gets from a file
+        }
+        let got = headroom(&eq);
         let want = (
             case["expected"]["compensation"].as_f64().unwrap(),
             case["expected"]["effective_preamp"].as_f64().unwrap(),
         );
         assert_eq!(
-            (compensation.to_bits(), effective.to_bits()),
+            (got.compensation.to_bits(), got.effective_preamp.to_bits()),
             (want.0.to_bits(), want.1.to_bits()),
             "{}",
             case["eq"]
@@ -32,13 +40,12 @@ fn the_headroom_parity_vectors_match_bit_for_bit() {
 #[test]
 fn the_graph_has_native_filters_and_the_stage_only() {
     let config = filter_config(
-        &flat_eq(),
+        &EqSettings::flat(),
         "alsa_output.target\"quoted",
         "owner",
         "/p/bin/deckyeq_dsp.so",
         0.0,
-    )
-    .unwrap();
+    );
     let args = &config["context.modules"]
         .as_array()
         .unwrap()
@@ -88,10 +95,12 @@ fn neutral_leaves_the_sound_as_it_is() {
 
 #[test]
 fn tone_filters_are_independent_from_the_bands() {
-    let mut eq = flat_eq();
-    eq["bass"] = json!(5);
-    eq["treble"] = json!(-3);
-    let values = controls(&eq, 0.0).unwrap();
+    let eq = EqSettings {
+        bass: 5.0,
+        treble: -3.0,
+        ..EqSettings::flat()
+    };
+    let values = controls(&eq, 0.0);
     assert_eq!(get(&values, "bass_l:Gain"), Some(5.0));
     assert_eq!(get(&values, "treble_l:Gain"), Some(-3.0));
     assert_eq!(
@@ -104,7 +113,7 @@ fn tone_filters_are_independent_from_the_bands() {
 
 #[test]
 fn the_payload_and_both_readback_shapes_agree() {
-    let expected = controls(&flat_eq(), 0.0).unwrap();
+    let expected = controls(&EqSettings::flat(), 0.0);
     let payload: Value = serde_json::from_str(&control_payload(&expected)).unwrap();
     let as_map: serde_json::Map<String, Value> = expected
         .iter()
@@ -124,21 +133,19 @@ fn the_payload_and_both_readback_shapes_agree() {
 
 #[test]
 fn the_limiter_keeps_moderate_boosts_loud() {
-    let mut eq = flat_eq();
-    eq["bass"] = json!(6);
-    assert_eq!(headroom(&eq).0, 0.0);
-    eq["bass"] = json!(9);
-    let excess = peak_gain(&eq) - limit("limiter_allowance");
-    assert!((headroom(&eq).0 + excess).abs() < 1e-4);
+    assert_eq!(headroom(&read_eq(&bass(6.0))).compensation, 0.0);
+    let eq = read_eq(&bass(9.0));
+    let excess = peak_gain(&eq) - LIMITS.limiter_allowance;
+    assert!((headroom(&eq).compensation + excess).abs() < 1e-4);
 }
 
 /// Flat, with the first bands set to (type, frequency, q, gain).
-fn eq_with(bands: &[(&str, f64, f64, f64)]) -> Value {
+fn eq_with(bands: &[(&str, f64, f64, f64)]) -> EqSettings {
     let mut eq = flat_eq();
     for (i, (kind, frequency, q, gain)) in bands.iter().enumerate() {
         eq["bands"][i] = json!({"type": kind, "frequency": frequency, "q": q, "gain": gain});
     }
-    eq
+    read_eq(&eq)
 }
 
 #[test]
@@ -188,7 +195,11 @@ fn the_headroom_of_awkward_curves_is_the_one_of_1_2() {
             -3.0,
         ),
     ] {
-        assert_eq!(headroom(&eq_with(bands)), (want, want), "{what}");
+        let want = Headroom {
+            compensation: want,
+            effective_preamp: want,
+        };
+        assert_eq!(headroom(&eq_with(bands)), want, "{what}");
     }
 }
 
@@ -199,7 +210,7 @@ fn a_band_plays_only_through_the_filter_of_its_type() {
         ("lowshelf", 125.0, 1.0, 4.0),
         ("highshelf", 8000.0, 1.0, 5.0),
     ]);
-    let values = controls(&eq, 0.0).unwrap();
+    let values = controls(&eq, 0.0);
     for (band, want) in [[3.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 5.0]]
         .into_iter()
         .enumerate()
@@ -211,8 +222,26 @@ fn a_band_plays_only_through_the_filter_of_its_type() {
 }
 
 #[test]
+fn numbers_are_added_and_rounded_as_in_1_x() {
+    // A plain sum of the first gives 0.0; f64::round goes away from zero on the second's decimal text.
+    assert_eq!(sum([1.0, 1e100, 1.0, -1e100]), 2.0);
+    assert_eq!(sum([]), 0.0);
+    assert_eq!(sum([0.1; 10]), 1.0);
+    for (x, want) in [
+        (0.00005, 0.0001), // stored as a little more than the half
+        (2.67495, 2.6749), // and this as a little less
+        (0.03125, 0.0312), // exactly between two: the even one
+        (-0.09375, -0.0938),
+        (-0.00001, -0.0),
+        (-10.74732, -10.7473),
+    ] {
+        assert_eq!(round4(x).to_bits(), f64::to_bits(want), "{x}");
+    }
+}
+
+#[test]
 fn frequencies_cut_to_the_graph_rate_still_match() {
-    let expected = controls(&eq_with(&[("peaking", 48000.0, 1.0, 0.0)]), 0.0).unwrap();
+    let expected = controls(&eq_with(&[("peaking", 48000.0, 1.0, 0.0)]), 0.0);
     let cut = |rate: f64| -> Controls {
         let cut = |(k, v): &(String, f64)| match k.ends_with(":Freq") {
             true => (k.clone(), v.min(rate)),
@@ -251,7 +280,7 @@ proptest! {
     #[test]
     fn written_controls_read_back(values in prop::collection::btree_map(any::<String>(), finite(), 0..8)) {
         let values: Controls = values.into_iter().collect();
-        let payload = crate::pyjson::loads(&control_payload(&values)).unwrap();
+        let payload: Value = serde_json::from_str(&control_payload(&values)).unwrap();
         prop_assert_eq!(read_controls(&node(json!([payload]))), values);
     }
 

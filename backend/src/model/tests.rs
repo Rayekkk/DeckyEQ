@@ -6,9 +6,18 @@ use proptest::prelude::*;
 use proptest::sample::Index;
 
 use super::*;
-use crate::tests::{any_json, cut, generated};
+use crate::tests::{any_json, cut, flat_eq, full, generated, read_eq};
 
-fn assert_eq_error<T: std::fmt::Debug>(result: Result<T, Error>, text: &str) {
+fn read(eq: &Value) -> Result<EqSettings, Error> {
+    EqSettings::read(Some(eq), false)
+}
+
+/// The default settings, for a test to change.
+fn initial_state() -> Value {
+    full(&State::default())
+}
+
+fn refused<T: std::fmt::Debug>(result: Result<T, Error>, text: &str) {
     let e = result.expect_err("a refusal");
     assert!(e.is_refusal(), "{e}");
     assert_eq!(e.message(), text);
@@ -17,50 +26,52 @@ fn assert_eq_error<T: std::fmt::Debug>(result: Result<T, Error>, text: &str) {
 #[test]
 fn the_default_is_identity_and_round_trips() {
     let eq = flat_eq();
-    assert_eq!(validate_eq(Some(&eq), false).unwrap(), eq);
+    assert_eq!(read(&eq).unwrap(), EqSettings::flat());
     assert_eq!(
         dk::json::dumps(&eq["bands"][0], None),
-        r#"{"frequency": 31.5, "gain": 0.0, "q": 1.4, "type": "peaking"}"#
+        r#"{"type": "peaking", "frequency": 31.5, "gain": 0.0, "q": 1.4}"#
     );
 }
 
 #[test]
 fn a_portable_document_round_trips_without_ids_or_outputs() {
-    let mut state = initial_state();
-    state["working"]["bands"][3] =
-        json!({"frequency": 374.5, "gain": -3.5, "q": 1.2, "type": "highshelf"});
-    state["working"]["bass"] = json!(4);
-    state["working"]["preamp"] = json!(-7);
-    let working = state["working"].clone();
-    let preset = create_preset(&mut state, Some(&json!("My sound 🎧")), &working).unwrap();
-    state["selected"] = preset["id"].clone();
-    let text = dk::json::dumps(&export_document(&state, false).unwrap(), None);
+    let mut state = State::default();
+    let eq = &mut state.sound.working;
+    eq.bands[3] = Band {
+        kind: FilterKind::Highshelf,
+        frequency: 374.5,
+        gain: -3.5,
+        q: 1.2,
+    };
+    (eq.bass, eq.preamp) = (4.0, -7.0);
+    let eq = eq.clone();
+    let id = state.create_preset("My sound 🎧", eq).unwrap();
+    state.sound.selected = id.clone();
+    let text = dk::json::dumps(&state.export(false).unwrap(), None);
     let decoded = decode_import(&text).unwrap();
-    assert_eq!(decoded[0].0, "My sound 🎧");
-    assert!(py::eq(
-        &decoded[0].1,
-        &validate_eq(Some(&state["working"]), false).unwrap()
-    ));
-    assert!(!text.contains(preset["id"].as_str().unwrap()) && !text.contains("target"));
+    assert_eq!(
+        decoded,
+        [("My sound 🎧".to_owned(), state.sound.working.clone())]
+    );
+    assert!(!text.contains(&id) && !text.contains("target"));
 }
 
 #[test]
 fn new_names_are_unique_without_overwriting() {
-    let mut state = initial_state();
-    let first = create_preset(&mut state, Some(&json!("Flat")), &flat_eq()).unwrap();
-    let second = create_preset(&mut state, Some(&json!("flat")), &flat_eq()).unwrap();
-    assert_eq!(
-        (first["name"].as_str(), second["name"].as_str()),
-        (Some("Flat (2)"), Some("flat (3)"))
-    );
-    assert_ne!(first["id"], second["id"]);
-    assert_eq!(first["id"].as_str().unwrap().len(), 32);
+    let mut state = State::default();
+    let first = state.create_preset("Flat", EqSettings::flat()).unwrap();
+    let second = state.create_preset("flat", EqSettings::flat()).unwrap();
+    let names: Vec<&str> = state.presets.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Flat (2)", "flat (3)"]);
+    assert_ne!(first, second);
+    assert!(is_preset_id(&first) && is_preset_id(&second));
 }
 
 #[test]
-fn factory_presets_are_listed_in_order_and_flat_ones_need_no_headroom() {
-    let listed = presets(&initial_state());
-    let ids: Vec<&str> = listed.iter().map(|p| p["id"].as_str().unwrap()).collect();
+fn factory_presets_are_listed_in_order_and_are_what_a_file_of_them_reads_as() {
+    let state = State::default();
+    let listed: Vec<&Preset> = state.all_presets().collect();
+    let ids: Vec<&str> = listed.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(
         ids,
         [
@@ -71,12 +82,12 @@ fn factory_presets_are_listed_in_order_and_flat_ones_need_no_headroom() {
             "legion-go-2"
         ]
     );
-    for preset in &listed[1..3] {
-        assert_eq!(
-            validate_eq(Some(&preset["eq"]), false).unwrap(),
-            preset["eq"]
-        );
-        assert_eq!(crate::graph::headroom(&preset["eq"]), (0.0, 0.0));
+    for preset in &listed {
+        assert_eq!(read(&json!(preset.eq)).unwrap(), preset.eq, "{}", preset.id);
+    }
+    for preset in &listed[..3] {
+        let level = crate::graph::headroom(&preset.eq);
+        assert_eq!((level.compensation, level.effective_preamp), (0.0, 0.0));
     }
 }
 
@@ -92,7 +103,7 @@ fn invalid_numbers_widths_frequencies_and_shapes_are_refused() {
     ] {
         let mut eq = flat_eq();
         eq["bands"][0]["gain"] = value;
-        assert!(validate_eq(Some(&eq), false).is_err());
+        assert!(read(&eq).is_err());
     }
     for (field, value) in [
         ("q", json!(0)),
@@ -103,17 +114,17 @@ fn invalid_numbers_widths_frequencies_and_shapes_are_refused() {
     ] {
         let mut eq = flat_eq();
         eq["bands"][0][field] = value;
-        assert!(validate_eq(Some(&eq), false).is_err(), "{field}");
+        assert!(read(&eq).is_err(), "{field}");
     }
     let mut eq = flat_eq();
     eq["bands"].as_array_mut().unwrap().pop();
-    assert!(validate_eq(Some(&eq), false).is_err());
+    assert!(read(&eq).is_err());
     let mut eq = flat_eq();
     eq["command"] = json!("anything");
-    assert!(validate_eq(Some(&eq), false).is_err());
+    assert!(read(&eq).is_err());
     let mut eq = flat_eq();
     eq["bands"][2]["command"] = json!("anything");
-    assert_eq_error(validate_eq(Some(&eq), false), "Band 3 is invalid.");
+    refused(read(&eq), "Band 3 is invalid.");
 }
 
 #[test]
@@ -132,13 +143,13 @@ fn bad_import_documents_are_refused() {
         let e = decode_import(sample).expect_err(&sample[..sample.len().min(40)]);
         assert!(e.is_refusal(), "{e}");
     }
-    assert_eq_error(
+    refused(
         decode_import(r#"{"version":2,"format":"something-else"}"#),
         "This is not a DeckyEQ preset file.",
     );
-    let mut newer = export_document(&initial_state(), false).unwrap();
+    let mut newer = State::default().export(false).unwrap();
     newer["version"] = json!(3);
-    assert_eq_error(
+    refused(
         decode_import(&newer.to_string()),
         "Unsupported preset file version.",
     );
@@ -146,12 +157,10 @@ fn bad_import_documents_are_refused() {
 
 #[test]
 fn a_preset_file_may_be_256_kib_and_no_larger() {
-    let file = export_document(&initial_state(), false)
-        .unwrap()
-        .to_string();
+    let file = State::default().export(false).unwrap().to_string();
     let full = format!("{file}{}", " ".repeat(256 * 1024 - file.len()));
     assert_eq!(decode_import(&full).unwrap().len(), 1);
-    assert_eq_error(
+    refused(
         decode_import(&format!("{full} ")),
         "Preset files must be no larger than 256 KiB.",
     );
@@ -159,13 +168,17 @@ fn a_preset_file_may_be_256_kib_and_no_larger() {
 
 #[test]
 fn a_file_nested_too_deeply_is_refused_in_plain_words() {
-    let depth = pyjson::MAX_DEPTH;
+    let depth = dk::json::MAX_DEPTH;
     let nested = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
-    assert_eq_error(decode_import(&nested), "Unsupported preset file version.");
-    for deep in ["[".repeat(depth + 1), "{\"a\":".repeat(40_000)] {
-        assert_eq_error(
+    refused(decode_import(&nested), "Unsupported preset file version.");
+    for (levels, text) in [
+        (depth + 1, "nested deeper than 64 levels"),
+        (40_000, "recursion limit exceeded at line 1 column 128"),
+    ] {
+        let deep = format!("{}{}", "[".repeat(levels), "]".repeat(levels));
+        refused(
             decode_import(&deep),
-            "Invalid preset JSON: nested too deeply",
+            &format!("Invalid preset JSON: {text}"),
         );
     }
 }
@@ -174,33 +187,36 @@ fn a_file_nested_too_deeply_is_refused_in_plain_words() {
 fn settings_refuse_an_unknown_selection_and_duplicate_ids() {
     let mut state = initial_state();
     state["selected"] = json!("missing");
-    assert!(validate_state(&state).is_err());
-    let mut state = initial_state();
-    let preset = create_preset(&mut state, Some(&json!("A")), &flat_eq()).unwrap();
-    state["presets"].as_array_mut().unwrap().push(preset);
-    assert!(validate_state(&state).is_err());
+    refused(State::read(&state), "The selected preset is missing.");
+    let mut state = State::default();
+    state.create_preset("A", EqSettings::flat()).unwrap();
+    state.presets.push(state.presets[0].clone());
+    refused(State::read(&full(&state)), "Duplicate preset identity.");
 }
 
 #[test]
 fn the_library_holds_at_most_64_presets() {
-    let mut state = initial_state();
+    let mut state = State::default();
     for i in 0..64 {
-        create_preset(&mut state, Some(&json!(format!("P{i}"))), &flat_eq()).unwrap();
+        state
+            .create_preset(&format!("P{i}"), EqSettings::flat())
+            .unwrap();
     }
-    assert_eq_error(
-        create_preset(&mut state, Some(&json!("Too many")), &flat_eq()),
+    refused(
+        state.create_preset("Too many", EqSettings::flat()),
         "The preset library is full. Delete some presets first.",
     );
 }
 
 #[test]
 fn the_state_round_trips_through_validation() {
-    let state = initial_state();
-    assert_eq!(validate_state(&state).unwrap(), state);
-    let portable = portable_state(&state);
-    for unused in ["games", "scope", "outside"] {
+    let state = State::default();
+    let portable = state.portable();
+    for unused in ["boost", "games", "scope", "outside"] {
         assert!(portable.get(unused).is_none(), "{unused}");
     }
+    assert_eq!(State::read(&portable).unwrap(), state);
+    assert_eq!(State::read(&full(&state)).unwrap(), state);
 }
 
 #[test]
@@ -209,7 +225,7 @@ fn the_frequency_parity_vectors_match() {
         serde_json::from_str(include_str!("../../../tests/fixtures/parity.json")).unwrap();
     for case in fixture["frequency"].as_array().unwrap() {
         assert_eq!(
-            json!(frequency(Some(&case["hz"]), false).unwrap()),
+            json!(frequency(case["hz"].as_f64(), false).unwrap()),
             case["expected"],
             "{}",
             case["hz"]
@@ -221,8 +237,10 @@ fn the_frequency_parity_vectors_match() {
 #[test]
 fn broken_settings_are_refused_whole() {
     let mut good = initial_state();
-    switch_scope_to_a_game(&mut good);
-    assert_eq!(validate_state(&good).unwrap(), good);
+    good["games"] = json!({"730": {"name": "Game", "selected": "more-bass", "working": flat_eq()}});
+    good["scope"] = json!("730");
+    good["outside"] = json!({"selected": "flat", "working": flat_eq()});
+    assert_eq!(full(&State::read(&good).unwrap()), good);
     for (pointer, value) in [
         ("/version", json!(99)),
         ("/version", json!(2.0)),
@@ -247,7 +265,7 @@ fn broken_settings_are_refused_whole() {
     ] {
         let mut state = good.clone();
         *state.pointer_mut(pointer).unwrap() = value.clone();
-        let e = validate_state(&state).expect_err(&format!("{pointer} {value}"));
+        let e = State::read(&state).expect_err(&format!("{pointer} {value}"));
         assert!(e.is_refusal(), "{pointer}: {e}");
     }
 }
@@ -257,7 +275,7 @@ fn preset_ids_are_32_hex_digits() {
     for id in ["abc", &"g".repeat(32), &"A".repeat(32)] {
         let mut state = initial_state();
         state["presets"] = json!([{"id": id, "name": "X", "eq": flat_eq()}]);
-        assert_eq_error(validate_state(&state), "Invalid preset identity.");
+        refused(State::read(&state), "Invalid preset identity.");
     }
 }
 
@@ -275,27 +293,21 @@ fn settings_hold_at_most_64_presets_and_200_games() {
             })
             .collect::<Map<_, _>>()
             .into();
-        validate_state(&state)
+        State::read(&state)
     };
     assert!(filled(64, 200).is_ok());
-    assert_eq_error(filled(65, 0), "Invalid preset library.");
-    assert_eq_error(filled(0, 201), "Invalid game sounds.");
+    refused(filled(65, 0), "Invalid preset library.");
+    refused(filled(0, 201), "Invalid game sounds.");
 }
 
 #[test]
 fn a_game_needs_an_app_id_and_falls_back_to_flat_without_its_preset() {
     let mut state = initial_state();
     state["games"] = json!({"730": {"name": "Game", "selected": "deleted", "working": flat_eq()}});
-    let loaded = validate_state(&state).unwrap();
-    assert_eq!(loaded["games"]["730"]["selected"], "flat");
+    let loaded = State::read(&state).unwrap();
+    assert_eq!(loaded.games[0].sound.selected, "flat");
     state["games"]["x"] = state["games"]["730"].clone();
-    assert_eq_error(validate_state(&state), "Invalid game sound.");
-}
-
-fn switch_scope_to_a_game(state: &mut Value) {
-    state["games"] =
-        json!({"730": {"name": "Game", "selected": "more-bass", "working": flat_eq()}});
-    switch_scope(state, "730");
+    refused(State::read(&state), "Invalid game sound.");
 }
 
 #[test]
@@ -305,9 +317,9 @@ fn a_shelf_q_is_capped_where_it_would_resonate() {
         eq["bands"][band]["type"] = json!(kind);
         eq["bands"][band]["q"] = json!(5.0);
     }
-    let eq = validate_eq(Some(&eq), false).unwrap();
-    assert_eq!(eq["bands"][0]["q"], json!(limit("shelf_q_max")));
-    assert_eq!(eq["bands"][1]["q"], json!(5.0));
+    let eq = read(&eq).unwrap();
+    assert_eq!(eq.bands[0].q, LIMITS.shelf_q_max);
+    assert_eq!(eq.bands[1].q, 5.0);
 }
 
 /// A number in the range, often one of its ends, written as a float or a whole number.
@@ -327,7 +339,7 @@ fn an_eq(legacy: bool) -> impl Strategy<Value = Value> {
     } else {
         within(0.0, 48_000.0)
     };
-    let kind = prop::sample::select(FILTER_TYPES.to_vec());
+    let kind = prop::sample::select(vec!["peaking", "lowshelf", "highshelf"]);
     let band =
         (hz, within(-12.0, 12.0), within(0.2, 5.0), kind).prop_map(move |(hz, gain, q, kind)| {
             let mut band = json!({"frequency": hz, "gain": gain, "q": q});
@@ -399,7 +411,7 @@ fn settings() -> impl Strategy<Value = Value> {
         (an_eq(legacy), presets, games, rest, any::<Index>(), any::<bool>()).prop_map(
             move |(working, presets, games, ([enabled, speakers], target, boost), pick, in_game)| {
                 let ids: Vec<&str> =
-                    FACTORY_IDS.into_iter().chain(presets.keys().map(String::as_str)).collect();
+                    BUILTINS.iter().map(|p| p.id.as_str()).chain(presets.keys().map(String::as_str)).collect();
                 let selected = ids[pick.index(ids.len())];
                 let saved: Vec<Value> = presets
                     .iter()
@@ -416,7 +428,11 @@ fn settings() -> impl Strategy<Value = Value> {
                                        "working": working, "presets": saved, "scope": "", "games": sounds,
                                        "outside": null});
                 if let Some(game) = games.keys().next().filter(|_| in_game) {
-                    switch_scope(&mut state, game);
+                    // as switch_scope leaves it
+                    let own = state["games"][game].clone();
+                    state["outside"] = json!({"selected": state["selected"], "working": state["working"]});
+                    state["scope"] = json!(game);
+                    state["working"] = own["working"].clone();
                 }
                 state
             },
@@ -456,7 +472,7 @@ fn read_or_refused(text: &str) {
             assert!((1..=MAX_PRESETS).contains(&presets.len()));
             for (title, eq) in presets {
                 assert_eq!(name(&title, false).unwrap(), title);
-                assert_eq!(validate_eq(Some(&eq), false).unwrap(), eq);
+                assert_eq!(read_eq(&json!(eq)), eq);
             }
         }
         Err(e) => assert!(e.is_refusal(), "{e}"),
@@ -465,8 +481,8 @@ fn read_or_refused(text: &str) {
 
 /// Settings in the current format or the plugin's own refusal.
 fn valid_or_refused(value: &Value) {
-    match validate_state(value) {
-        Ok(state) => assert_eq!(validate_state(&state).unwrap(), state),
+    match State::read(value) {
+        Ok(state) => assert_eq!(State::read(&full(&state)).unwrap(), state),
         Err(e) => assert!(e.is_refusal(), "{e}"),
     }
 }
@@ -500,9 +516,11 @@ proptest! {
     fn imported_presets_export_and_import_the_same((file, names) in a_file()) {
         let presets = decode_import(&file.to_string()).unwrap();
         prop_assert_eq!(presets.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>(), names);
-        let mut state = initial_state();
-        state["presets"] = presets.iter().map(|(name, eq)| json!({"name": name, "eq": eq})).collect();
-        let text = dk::json::dumps(&export_document(&state, true).unwrap(), Some(2));
+        let mut state = State::default();
+        for (name, eq) in &presets {
+            state.presets.push(Preset::new(String::new(), name.clone(), eq.clone()));
+        }
+        let text = dk::json::dumps(&state.export(true).unwrap(), Some(2));
         prop_assert_eq!(decode_import(&format!("\u{feff}{text}")).unwrap(), presets);
     }
 
@@ -522,14 +540,13 @@ proptest! {
 
     #[test]
     fn saved_settings_load_the_same(saved in settings()) {
-        let state = validate_state(&saved).unwrap();
+        let state = State::read(&saved).unwrap();
         for key in ["enabled", "speakers_only", "target", "selected", "scope"] {
-            prop_assert_eq!(&state[key], &saved[key]);
+            prop_assert_eq!(&full(&state)[key], &saved[key]);
         }
-        let text = dk::json::dumps(&portable_state(&state), Some(2));
-        // not dk::json::parse, which the store uses: it can read a 16-digit float one last bit off
-        let loaded = pyjson::loads(&text).unwrap();
-        prop_assert_eq!(validate_state(&loaded).unwrap(), state);
+        let text = dk::json::dumps(&state.portable(), Some(2));
+        let loaded = dk::json::parse(text.as_bytes(), None).unwrap();
+        prop_assert_eq!(State::read(&loaded).unwrap(), state);
     }
 
     #[test]
