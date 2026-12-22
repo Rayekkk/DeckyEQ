@@ -8,6 +8,7 @@
 //! Every RPC answers `{ok, error?, state?, ...}` (DeckyKit D2): `state` is the service's snapshot. Every answer, file and
 //! program call is the one DeckyEQ 1.x (Python) gave, so settings, presets and the panel carry over.
 
+mod failure;
 mod graph;
 mod model;
 mod names;

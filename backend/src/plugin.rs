@@ -16,9 +16,8 @@ use dk::update::{Config, Updates};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
-use crate::model;
 use crate::runtime::{self, Runtime};
-use crate::service::{self, Service};
+use crate::service::Service;
 use crate::storage::{PresetFiles, Store};
 
 const REPOSITORY: &str = "Rayekkk/DeckyEQ";
@@ -91,17 +90,13 @@ impl Eq {
         let this = self.clone();
         let result = tokio::task::spawn_local(async move { this.start_steps().await })
             .await
-            .map_err(service::panicked)
+            .map_err(|_| dk::panicked())
             .and_then(|r| r);
         if let Err(e) = result {
-            // Shown in the panel: DeckyEQ's own messages name no path; any other error (an OSError holds one) its type.
-            let known = model::is_eq(&e) || e.name() == "RuntimeError";
-            *self.startup_error.borrow_mut() = Some(match known {
+            // Shown in the panel: a refusal names no path; any other error may, so only the log has it.
+            *self.startup_error.borrow_mut() = Some(match e.is_refusal() {
                 true => e.message().to_owned(),
-                false => format!(
-                    "DeckyEQ could not start ({}). Details are in the Decky log.",
-                    e.name()
-                ),
+                false => "DeckyEQ could not start. Details are in the Decky log.".to_owned(),
             });
             error!("DeckyEQ startup failed: {e}");
         }
@@ -112,8 +107,7 @@ impl Eq {
     async fn start_steps(&self) -> Result<(), Error> {
         if dk::fs::is_root() {
             // Settings and presets written as root would lock the user out of them later.
-            return Err(Error::new(
-                "RuntimeError",
+            return Err(Error::refusal(
                 "DeckyEQ must not run as root. Reinstall it so Decky starts it as your user.",
             ));
         }

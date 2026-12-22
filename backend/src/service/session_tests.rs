@@ -3,6 +3,7 @@
 //
 // The whole service against a fake audio session: headphones, games, a crashing filter, and what 1.0 and 1.1 left behind.
 use super::*;
+use crate::failure::no_answer;
 use crate::graph::{
     Controls, LEGACY_SINK_NAME, LEVEL, MUTED, PLAYBACK_NAME, control_payload, controls, get,
     neutral, read_controls, same_controls,
@@ -11,6 +12,8 @@ use crate::runtime::UNITY_VOLUME;
 use crate::tests::Scratch;
 
 const SPEAKER: &str = "alsa_output.speaker";
+/// An error nobody expects.
+const BUG: &str = "Bug";
 const HEADSET: &str = "bluez_output.headset";
 
 /// What the fake tools read and change.
@@ -33,7 +36,7 @@ struct Audio {
     /// WirePlumber never links the filter.
     unlinked: bool,
     refuses: Refuses,
-    /// A tool that fails, and the class of its error.
+    /// A tool that fails, and the name of its error.
     broken: Option<(&'static str, &'static str)>,
     /// Happens while the next filter starts.
     starting: Option<fn(&mut Audio)>,
@@ -88,10 +91,13 @@ fn answer(
         );
     }
     if audio.dead {
-        return Err(Error::new("ToolError", "no answer"));
+        return Err(no_answer("no answer"));
     }
     if let Some((_, class)) = audio.broken.filter(|(name, _)| *name == tool) {
-        return Err(Error::new(class, "no answer"));
+        return Err(match class {
+            NO_ANSWER => no_answer("no answer"),
+            _ => Error::new(class, "no answer"),
+        });
     }
     if tool == "pw-dump" && args.is_empty() {
         audio.gone = false; // Only a start reads the whole graph.
@@ -153,7 +159,7 @@ fn answer(
             String::new()
         }
         ("pactl", ["set-sink-volume", ..]) if audio.silent => {
-            return Err(Error::new("ToolError", "no answer"));
+            return Err(no_answer("no answer"));
         }
         ("pactl", ["set-sink-volume", name, values @ ..]) => {
             if !audio.stuck {
@@ -400,7 +406,7 @@ fn headphones_plugged_in_while_the_filter_starts_never_get_the_speaker_sound() {
             s.port("analog-output-headphones");
             let runtime = &s.service.runtime;
             let result = runtime.start(&bass(4.0), SPEAKER, 0.0, true).await;
-            assert_eq!(result.unwrap_err().name(), "OutputGone");
+            assert_eq!(result.unwrap_err().name(), OUTPUT_GONE);
             assert!(!runtime.has_process());
             assert!(same_controls(&s.audio.borrow().controls, &neutral()));
         },
@@ -441,7 +447,7 @@ fn a_filter_that_crashes_is_paused_and_keeps_its_backoff() {
             let wait = |s: &Session| (s.service.retry_at.get() - now()).round();
             let mut waits = vec![wait(&s)];
             for _ in 0..4 {
-                s.service.failed(&eq_error("no audio"));
+                s.service.failed(&Error::refusal("no audio"));
                 waits.push(wait(&s));
             }
             assert_eq!(waits, [8.0, 16.0, 32.0, 60.0, 60.0]);
@@ -654,6 +660,11 @@ fn an_unreadable_1_0_journal_is_set_aside_and_does_not_block_eq() {
                 assert!(s.service.runtime.recover().await.is_err(), "{bad}");
                 assert!(!s.journal().exists());
                 assert!(s.journal().with_file_name("routing.invalid.json").exists());
+            }
+            for garbage in ["{", "\0\0", ""] {
+                std::fs::write(s.journal(), garbage).unwrap();
+                assert!(s.service.runtime.recover().await.is_err(), "{garbage:?}");
+                assert!(!s.journal().exists());
             }
             s.owe(json!({"version": 4}));
             s.enable().await;
@@ -1186,7 +1197,7 @@ fn a_heartbeat_rebuilds_a_lost_filter_but_not_one_whose_tool_is_silent() {
 
             s.audio.borrow_mut().dead = true;
             let e = s.heartbeat().await.unwrap_err();
-            assert_eq!(e.name(), "ToolError");
+            assert_eq!(e.name(), NO_ANSWER);
             assert!(s.service.runtime.running());
             s.audio.borrow_mut().dead = false;
 
@@ -1212,7 +1223,7 @@ fn after_a_failure_only_the_end_of_the_wait_or_another_output_starts_the_filter(
             let say = s.service.runtime.events_for_tests();
             let fail = async || {
                 s.service.runtime.stop(false).await.unwrap();
-                s.service.failed(&eq_error("no audio"));
+                s.service.failed(&Error::refusal("no audio"));
                 s.service.retry_at.set(now() + 60.0);
             };
             fail().await;
@@ -1327,13 +1338,13 @@ fn a_tool_that_stops_answering_halfway_leaves_the_filter_running() {
         |s| async move {
             s.enable().await;
             s.service.runtime.age_for_tests(VERIFY_SECONDS + 1.0);
-            s.audio.borrow_mut().broken = Some(("pw-dump", "ToolError"));
+            s.audio.borrow_mut().broken = Some(("pw-dump", NO_ANSWER));
             s.refused("refresh", json!({})).await;
             assert!(s.service.runtime.running());
 
             // Between a refused edit and its undoing.
             s.service.owed.set(false);
-            s.audio.borrow_mut().broken = Some(("pactl", "ToolError"));
+            s.audio.borrow_mut().broken = Some(("pactl", NO_ANSWER));
             s.audio.borrow_mut().refuses = Refuses::Writes;
             let error = s.refused("edit", json!({"eq": bass(-2.0)})).await;
             assert!(error.contains("did not confirm"), "{error}");
@@ -1450,13 +1461,13 @@ fn the_log_names_changes_and_failures_once() {
                 s.audio.borrow_mut().refuses = Refuses::Nothing;
 
                 // Errors nobody expects, in an edit and its undoing, in Reconnect EQ and in the monitor.
-                s.audio.borrow_mut().broken = Some(("pw-dump", "KeyError"));
+                s.audio.borrow_mut().broken = Some(("pw-dump", BUG));
                 s.refused("edit", json!({"eq": bass(1.0)})).await;
-                s.audio.borrow_mut().broken = Some(("pactl", "KeyError"));
+                s.audio.borrow_mut().broken = Some(("pactl", BUG));
                 s.refused("refresh", json!({})).await;
                 *s.service.error.borrow_mut() = None;
                 // The same one again is known by then; the last is a hiccup.
-                for class in ["KeyError", "KeyError", "KeyError", "ToolError"] {
+                for class in [BUG, BUG, BUG, NO_ANSWER] {
                     s.audio.borrow_mut().broken = Some(("pactl", class));
                     s.service.retry_at.set(0.0);
                     s.service.owed.set(true);

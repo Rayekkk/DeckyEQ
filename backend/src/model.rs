@@ -31,43 +31,6 @@ pub const FACTORY_IDS: [&str; 5] = [
 ];
 pub const MAX_GAMES: usize = 200;
 
-/// The plugin's own error (`EQError`, a `ValueError`); its text is written for users.
-pub fn eq_error(message: impl Into<String>) -> Error {
-    Error::new("EQError", message)
-}
-
-/// A system audio tool could not be run or did not answer: the sound itself is unknown, not wrong.
-pub fn tool_error(message: impl Into<String>) -> Error {
-    Error::new("ToolError", message)
-}
-
-/// Our filter's node vanished (e.g. PipeWire restarted) while its process lives: start it again.
-pub fn node_gone(message: impl Into<String>) -> Error {
-    Error::new("NodeGone", message)
-}
-
-/// The output left (unplugged, or off its speaker port) while the filter started: wait for it, no error.
-pub fn output_gone(message: impl Into<String>) -> Error {
-    Error::new("OutputGone", message)
-}
-
-/// `isinstance(e, EQError)`.
-pub fn is_eq(e: &Error) -> bool {
-    matches!(
-        e.name(),
-        "EQError" | "ToolError" | "NodeGone" | "OutputGone"
-    )
-}
-
-/// `isinstance(e, ValueError)`: the plugin's errors, damaged content, decoding errors.
-pub fn is_value_error(e: &Error) -> bool {
-    is_eq(e)
-        || matches!(
-            e.name(),
-            "ValueError" | "Damaged" | "JSONDecodeError" | "UnicodeDecodeError" | "UnicodeError"
-        )
-}
-
 /// A limit from limits.json: its value and its text as Python prints it (`12`, `0.2`).
 #[derive(Clone)]
 pub struct Limit {
@@ -112,7 +75,7 @@ pub fn number(value: Option<&Value>, low: &Limit, high: &Limit, label: &str) -> 
         .and_then(serde_json::Number::as_f64)
         .filter(|v| low.value <= *v && *v <= high.value);
     inside.ok_or_else(|| {
-        eq_error(format!(
+        Error::refusal(format!(
             "{label} must be a number between {} and {}.",
             low.text, high.text
         ))
@@ -228,7 +191,7 @@ const STAGE_KEYS: [&str; 2] = ["width", "limiter"]; // Added in 1.1; older prese
 
 /// `validate_eq(value, legacy)`: the EQ in its stored form, or the first problem in Python's order.
 pub fn validate_eq(value: Option<&Value>, legacy: bool) -> Result<Value, Error> {
-    let unsupported = || eq_error("Unsupported EQ settings. Use a DeckyEQ preset.");
+    let unsupported = || Error::refusal("Unsupported EQ settings. Use a DeckyEQ preset.");
     let Some(Value::Object(map)) = value else {
         return Err(unsupported());
     };
@@ -243,7 +206,7 @@ pub fn validate_eq(value: Option<&Value>, legacy: bool) -> Result<Value, Error> 
     let bands = match &map["bands"] {
         Value::Array(bands) if bands.len() == count => bands,
         _ => {
-            return Err(eq_error(format!(
+            return Err(Error::refusal(format!(
                 "An EQ preset must contain exactly {count} bands."
             )));
         }
@@ -257,7 +220,7 @@ pub fn validate_eq(value: Option<&Value>, legacy: bool) -> Result<Value, Error> 
         } else {
             &["frequency", "gain", "q", "type"]
         };
-        let invalid = || eq_error(format!("Band {} is invalid.", i + 1));
+        let invalid = || Error::refusal(format!("Band {} is invalid.", i + 1));
         let Value::Object(band) = item else {
             return Err(invalid());
         };
@@ -272,7 +235,7 @@ pub fn validate_eq(value: Option<&Value>, legacy: bool) -> Result<Value, Error> 
                 .copied()
                 .expect("listed"),
             Some(_) => {
-                return Err(eq_error(format!(
+                return Err(Error::refusal(format!(
                     "Band {} has an unsupported filter type.",
                     i + 1
                 )));
@@ -291,9 +254,10 @@ pub fn validate_eq(value: Option<&Value>, legacy: bool) -> Result<Value, Error> 
         Some(Value::Bool(b)) => Some(*b),
         _ => None,
     };
-    let auto_headroom =
-        flag("auto_headroom").ok_or_else(|| eq_error("Automatic headroom must be on or off."))?;
-    let limiter = flag("limiter").ok_or_else(|| eq_error("The limiter must be on or off."))?;
+    let auto_headroom = flag("auto_headroom")
+        .ok_or_else(|| Error::refusal("Automatic headroom must be on or off."))?;
+    let limiter =
+        flag("limiter").ok_or_else(|| Error::refusal("The limiter must be on or off."))?;
     let (tone_low, tone_high) = span("tone_gain");
     let (pre_low, pre_high) = span("preamp");
     let pre_high = if legacy {
@@ -336,20 +300,20 @@ pub fn initial_state() -> Value {
 /// `validate_state(value)`: the settings in the current format, or the first problem in Python's order.
 pub fn validate_state(value: &Value) -> Result<Value, Error> {
     let Value::Object(map) = value else {
-        return Err(eq_error("Unsupported settings version."));
+        return Err(Error::refusal("Unsupported settings version."));
     };
     let version = map
         .get("version")
         .filter(|v| py::is_int(v))
         .and_then(Value::as_i64);
     if !matches!(version, Some(1) | Some(SCHEMA_VERSION)) {
-        return Err(eq_error("Unsupported settings version."));
+        return Err(Error::refusal("Unsupported settings version."));
     }
     let legacy = version == Some(1);
     let mut result = initial_state();
     for key in ["enabled", "speakers_only"] {
         let Some(Value::Bool(b)) = map.get(key) else {
-            return Err(eq_error(format!("Invalid {key} setting.")));
+            return Err(Error::refusal(format!("Invalid {key} setting.")));
         };
         result[key] = json!(b);
     }
@@ -359,7 +323,7 @@ pub fn validate_state(value: &Value) -> Result<Value, Error> {
         {
             result["target"] = json!(t);
         }
-        _ => return Err(eq_error("Invalid audio output.")),
+        _ => return Err(Error::refusal("Invalid audio output.")),
     }
     let (boost_low, boost_high) = span("boost");
     let zero = json!(0.0);
@@ -372,17 +336,17 @@ pub fn validate_state(value: &Value) -> Result<Value, Error> {
     result["working"] = validate_eq(map.get("working"), legacy)?;
     let items = match map.get("presets") {
         Some(Value::Array(items)) if items.len() <= MAX_PRESETS => items,
-        _ => return Err(eq_error("Invalid preset library.")),
+        _ => return Err(Error::refusal("Invalid preset library.")),
     };
     let mut ids: Vec<String> = FACTORY_IDS.iter().map(|s| (*s).to_owned()).collect();
     let mut presets = vec![];
     for item in items {
         let id = match item.get("id") {
             Some(Value::String(id)) if item.is_object() && is_preset_id(id) => id.clone(),
-            _ => return Err(eq_error("Invalid preset identity.")),
+            _ => return Err(Error::refusal("Invalid preset identity.")),
         };
         if ids.contains(&id) {
-            return Err(eq_error("Duplicate preset identity."));
+            return Err(Error::refusal("Duplicate preset identity."));
         }
         ids.push(id.clone());
         let name = name(item["name"].as_str().unwrap_or_default(), true)?;
@@ -392,7 +356,7 @@ pub fn validate_state(value: &Value) -> Result<Value, Error> {
     result["presets"] = Value::Array(presets);
     match map.get("selected") {
         Some(Value::String(s)) if ids.contains(s) => result["selected"] = json!(s),
-        _ => return Err(eq_error("The selected preset is missing.")),
+        _ => return Err(Error::refusal("The selected preset is missing.")),
     }
     let sound = |item: Option<&Value>| -> Result<Value, Error> {
         let selected = match item.and_then(|i| i.get("selected")) {
@@ -411,12 +375,12 @@ pub fn validate_state(value: &Value) -> Result<Value, Error> {
     let empty = json!({});
     let games = match map.get("games").unwrap_or(&empty) {
         Value::Object(games) if games.len() <= MAX_GAMES => games,
-        _ => return Err(eq_error("Invalid game sounds.")),
+        _ => return Err(Error::refusal("Invalid game sounds.")),
     };
     let mut cleaned = Map::new();
     for (appid, item) in games {
         if !is_appid(appid) || !item.is_object() {
-            return Err(eq_error("Invalid game sound."));
+            return Err(Error::refusal("Invalid game sound."));
         }
         let name = game_name(item["name"].as_str().unwrap_or_default(), true)?;
         let mut game = json!({"name": name});
@@ -430,12 +394,12 @@ pub fn validate_state(value: &Value) -> Result<Value, Error> {
     let scope = match map.get("scope") {
         None => "",
         Some(Value::String(s)) if s.is_empty() || result["games"].get(s).is_some() => s.as_str(),
-        Some(_) => return Err(eq_error("The active game sound is missing.")),
+        Some(_) => return Err(Error::refusal("The active game sound is missing.")),
     };
     result["scope"] = json!(scope);
     let outside = map.get("outside").filter(|o| !o.is_null());
     if outside.is_none() != scope.is_empty() {
-        return Err(eq_error("The everyday sound is missing."));
+        return Err(Error::refusal("The everyday sound is missing."));
     }
     result["outside"] = match outside {
         None => Value::Null,
@@ -499,13 +463,13 @@ pub fn selected_preset(state: &Value, id: Option<&Value>) -> Result<Value, Error
     presets(state)
         .into_iter()
         .find(|p| py::eq(&p["id"], id))
-        .ok_or_else(|| eq_error("Preset no longer exists. Try again."))
+        .ok_or_else(|| Error::refusal("Preset no longer exists. Try again."))
 }
 
 /// `create_preset(state, title, eq)`: a new user preset, its name made unique.
 pub fn create_preset(state: &mut Value, title: Option<&Value>, eq: &Value) -> Result<Value, Error> {
     if state["presets"].as_array().map_or(0, Vec::len) >= MAX_PRESETS {
-        return Err(eq_error(
+        return Err(Error::refusal(
             "The preset library is full. Delete some presets first.",
         ));
     }
@@ -533,19 +497,19 @@ pub fn create_preset(state: &mut Value, title: Option<&Value>, eq: &Value) -> Re
 /// `decode_import(text)`: the presets of a preset file or bank, as (name, eq).
 pub fn decode_import(text: &str) -> Result<Vec<(String, Value)>, Error> {
     if text.len() > MAX_IMPORT_BYTES {
-        return Err(eq_error(format!(
+        return Err(Error::refusal(format!(
             "Preset files must be no larger than {} KiB.",
             MAX_IMPORT_BYTES / 1024
         )));
     }
     let constant = |_: &str| -> Result<Value, Error> {
-        Err(eq_error("Non-finite JSON values are not allowed."))
+        Err(Error::refusal("Non-finite JSON values are not allowed."))
     };
     let pairs = |pairs: Vec<(String, Value)>| -> Result<Value, Error> {
         let mut map = Map::new();
         for (key, value) in pairs {
             if map.contains_key(&key) {
-                return Err(eq_error("Duplicate JSON keys are not allowed."));
+                return Err(Error::refusal("Duplicate JSON keys are not allowed."));
             }
             map.insert(key, value);
         }
@@ -555,14 +519,15 @@ pub fn decode_import(text: &str) -> Result<Vec<(String, Value)>, Error> {
         constant: Some(&constant),
         pairs: Some(&pairs),
     };
-    let value = pyjson::loads_with(text.trim_start_matches('\u{feff}'), &options)
-        .map_err(|e| eq_error(format!("Invalid preset JSON: {}", py::head(&e.text(), 160))))?;
+    let value = pyjson::loads_with(text.trim_start_matches('\u{feff}'), &options).map_err(|e| {
+        Error::refusal(format!("Invalid preset JSON: {}", py::head(&e.text(), 160)))
+    })?;
     let version = value
         .get("version")
         .filter(|v| py::is_int(v))
         .and_then(Value::as_i64);
     if !value.is_object() || !matches!(version, Some(1) | Some(SCHEMA_VERSION)) {
-        return Err(eq_error("Unsupported preset file version."));
+        return Err(Error::refusal("Unsupported preset file version."));
     }
     let legacy = version == Some(1);
     let single;
@@ -572,19 +537,19 @@ pub fn decode_import(text: &str) -> Result<Vec<(String, Value)>, Error> {
             Some(&single)
         }
         Some("deckyeq-bank") => value.get("presets").and_then(Value::as_array),
-        _ => return Err(eq_error("This is not a DeckyEQ preset file.")),
+        _ => return Err(Error::refusal("This is not a DeckyEQ preset file.")),
     };
     let items = items
         .filter(|items| (1..=MAX_PRESETS).contains(&items.len()))
         .ok_or_else(|| {
-            eq_error(format!(
+            Error::refusal(format!(
                 "A preset bank must contain 1–{MAX_PRESETS} presets."
             ))
         })?;
     let mut output = vec![];
     for item in items {
         if !item.is_object() {
-            return Err(eq_error("Invalid preset entry."));
+            return Err(Error::refusal("Invalid preset entry."));
         }
         let name = name(item["name"].as_str().unwrap_or_default(), false)?;
         output.push((name, validate_eq(item.get("eq"), legacy)?));

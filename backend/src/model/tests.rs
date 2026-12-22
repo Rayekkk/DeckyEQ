@@ -9,8 +9,8 @@ use super::*;
 use crate::tests::{any_json, cut, generated};
 
 fn assert_eq_error<T: std::fmt::Debug>(result: Result<T, Error>, text: &str) {
-    let e = result.expect_err("an EQError");
-    assert!(is_eq(&e), "{e}");
+    let e = result.expect_err("a refusal");
+    assert!(e.is_refusal(), "{e}");
     assert_eq!(e.message(), text);
 }
 
@@ -117,25 +117,6 @@ fn invalid_numbers_widths_frequencies_and_shapes_are_refused() {
 }
 
 #[test]
-fn only_errors_written_for_users_count_as_the_plugins_own() {
-    let named = |name: &'static str| Error::new(name, "x");
-    for own in [
-        eq_error("x"),
-        tool_error("x"),
-        node_gone("x"),
-        output_gone("x"),
-    ] {
-        assert!(is_eq(&own) && is_value_error(&own), "{own}");
-    }
-    for damaged in ["ValueError", "JSONDecodeError", "UnicodeDecodeError"] {
-        assert!(!is_eq(&named(damaged)) && is_value_error(&named(damaged)));
-    }
-    for other in ["RuntimeError", "PermissionError"] {
-        assert!(!is_eq(&named(other)) && !is_value_error(&named(other)));
-    }
-}
-
-#[test]
 fn bad_import_documents_are_refused() {
     let deep = "[".repeat(2000);
     let large = "x".repeat(256 * 1024 + 1);
@@ -149,7 +130,7 @@ fn bad_import_documents_are_refused() {
         &large,
     ] {
         let e = decode_import(sample).expect_err(&sample[..sample.len().min(40)]);
-        assert!(is_eq(&e), "{e}");
+        assert!(e.is_refusal(), "{e}");
     }
     assert_eq_error(
         decode_import(r#"{"version":2,"format":"something-else"}"#),
@@ -267,7 +248,7 @@ fn broken_settings_are_refused_whole() {
         let mut state = good.clone();
         *state.pointer_mut(pointer).unwrap() = value.clone();
         let e = validate_state(&state).expect_err(&format!("{pointer} {value}"));
-        assert!(is_eq(&e), "{pointer}: {e}");
+        assert!(e.is_refusal(), "{pointer}: {e}");
     }
 }
 
@@ -478,7 +459,7 @@ fn read_or_refused(text: &str) {
                 assert_eq!(validate_eq(Some(&eq), false).unwrap(), eq);
             }
         }
-        Err(e) => assert!(is_eq(&e), "{e}"),
+        Err(e) => assert!(e.is_refusal(), "{e}"),
     }
 }
 
@@ -486,7 +467,7 @@ fn read_or_refused(text: &str) {
 fn valid_or_refused(value: &Value) {
     match validate_state(value) {
         Ok(state) => assert_eq!(validate_state(&state).unwrap(), state),
-        Err(e) => assert!(is_eq(&e), "{e}"),
+        Err(e) => assert!(e.is_refusal(), "{e}"),
     }
 }
 
@@ -536,7 +517,7 @@ proptest! {
             good.iter().map(|(name, eq)| json!({"name": name, "eq": eq})).collect();
         presets.insert(at.index(presets.len() + 1), junk);
         let file = json!({"format": "deckyeq-bank", "version": 2, "presets": presets});
-        prop_assert!(is_eq(&decode_import(&file.to_string()).unwrap_err()));
+        prop_assert!(decode_import(&file.to_string()).unwrap_err().is_refusal());
     }
 
     #[test]

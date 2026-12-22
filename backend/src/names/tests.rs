@@ -3,12 +3,11 @@
 use proptest::prelude::*;
 
 use super::*;
-use crate::model::is_eq;
 use crate::tests::generated;
 
 fn assert_eq_error<T: std::fmt::Debug>(result: Result<T, Error>, text: &str) {
-    let e = result.expect_err("an EQError");
-    assert!(is_eq(&e), "{e}");
+    let e = result.expect_err("a refusal");
+    assert!(e.is_refusal(), "{e}");
     assert_eq!(e.message(), text);
 }
 
@@ -182,7 +181,7 @@ proptest! {
                 prop_assert!((1..=name_length()).contains(&kept.chars().count()));
                 prop_assert!(!kept.chars().any(char::is_control));
             }
-            Err(e) => prop_assert!(is_eq(&e)),
+            Err(e) => prop_assert!(e.is_refusal()),
         }
     }
 }

@@ -25,11 +25,12 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
 
+use crate::failure::{NO_ANSWER, is, no_answer, node_gone, output_gone};
 use crate::graph::{
     self, Controls, LEGACY_SINK_NAME, LEVEL, MUTED, PLAYBACK_NAME, SINK_NAME, control_payload,
     controls, filter_config, neutral, read_controls, same_controls,
 };
-use crate::model::{eq_error, flat_eq, is_eq, is_value_error, node_gone, output_gone, tool_error};
+use crate::model::flat_eq;
 use crate::storage::{atomic_json, safe_directory, scratch_json};
 use crate::{py, pyjson};
 
@@ -121,7 +122,7 @@ fn active_port(sink: &Value) -> String {
 pub fn normalize_sinks(items: &Value) -> Result<Vec<Value>, Error> {
     let items = match items {
         Value::Array(items) if items.len() <= 512 => items,
-        _ => return Err(eq_error("Invalid audio output list.")),
+        _ => return Err(Error::refusal("Invalid audio output list.")),
     };
     let mut result = vec![];
     for sink in items.iter().filter(|s| s.is_object()) {
@@ -167,9 +168,11 @@ pub struct Level {
 /// `checked_level(value)`.
 fn checked_level(values: Option<&Value>, mute: Option<&Value>) -> Result<Level, Error> {
     let Some(Value::Bool(mute)) = mute else {
-        return Err(eq_error("The audio output returned an invalid volume."));
+        return Err(Error::refusal(
+            "The audio output returned an invalid volume.",
+        ));
     };
-    let invalid = || eq_error("The audio output returned invalid channel volumes.");
+    let invalid = || Error::refusal("The audio output returned invalid channel volumes.");
     let list = values
         .and_then(Value::as_array)
         .filter(|l| (1..=32).contains(&l.len()))
@@ -198,12 +201,12 @@ fn sink_level(sink: &Value) -> Result<Level, Error> {
     let volume = match get(sink, "volume").unwrap_or(&empty) {
         Value::Object(volume) => volume,
         _ => {
-            return Err(eq_error(
+            return Err(Error::refusal(
                 "The audio output returned invalid channel volumes.",
             ));
         }
     };
-    let invalid_map = || eq_error("The audio output returned an invalid channel map.");
+    let invalid_map = || Error::refusal("The audio output returned an invalid channel map.");
     let channels: Vec<Value> = match get(sink, "channel_map") {
         None => volume.keys().map(|k| json!(k)).collect(),
         Some(Value::String(s)) => s.split(',').map(|p| json!(py::strip(p))).collect(),
@@ -222,7 +225,7 @@ fn sink_level(sink: &Value) -> Result<Level, Error> {
         return Err(invalid_map());
     }
     if volume.values().any(|e| !e.is_object()) {
-        return Err(eq_error(
+        return Err(Error::refusal(
             "The audio output returned invalid channel volumes.",
         ));
     }
@@ -477,7 +480,9 @@ impl Runtime {
             return fake(tool, args);
         }
         let Some(executable) = self.tool(tool) else {
-            return Err(eq_error(format!("System tool {tool} is unavailable.")));
+            return Err(Error::refusal(format!(
+                "System tool {tool} is unavailable."
+            )));
         };
         if !self
             .env
@@ -495,7 +500,7 @@ impl Runtime {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let mut child = command.spawn().map_err(|_| tool_error(UNREACHABLE))?;
+        let mut child = command.spawn().map_err(|_| no_answer(UNREACHABLE))?;
         let (mut out, mut err) = (
             child.stdout.take().expect("piped"),
             child.stderr.take().expect("piped"),
@@ -506,11 +511,11 @@ impl Runtime {
                 bounded(&mut err, 65536),
                 child.wait()
             );
-            Ok::<_, Error>((out?, err?, status.map_err(|_| tool_error(UNREACHABLE))?))
+            Ok::<_, Error>((out?, err?, status.map_err(|_| no_answer(UNREACHABLE))?))
         };
         let (out, err, status) = match tokio::time::timeout(Duration::from_secs(4), work).await {
             Ok(result) => result?,
-            Err(_) => return Err(tool_error(UNREACHABLE)), // dropped: the tool is killed (kill_on_drop)
+            Err(_) => return Err(no_answer(UNREACHABLE)), // dropped: the tool is killed (kill_on_drop)
         };
         let errors = String::from_utf8_lossy(&err).into_owned();
         let errors: Vec<&str> = py::splitlines(&errors)
@@ -532,9 +537,9 @@ impl Runtime {
             } else {
                 text
             };
-            return Err(tool_error(format!("{tool}: {}", py::head(text, 240))));
+            return Err(no_answer(format!("{tool}: {}", py::head(text, 240))));
         }
-        String::from_utf8(out).map_err(|_| tool_error(UNREACHABLE))
+        String::from_utf8(out).map_err(|_| no_answer(UNREACHABLE))
     }
 
     async fn run_args(&self, tool: &str, args: &[&str]) -> Result<String, Error> {
@@ -555,7 +560,7 @@ impl Runtime {
         {
             return Ok(empty);
         }
-        pyjson::loads(&text).map_err(|_| eq_error(INVALID_DATA))
+        pyjson::loads(&text).map_err(|_| Error::refusal(INVALID_DATA))
     }
 
     /// Every sink pactl lists; its answer must be a list, entries that are not objects are left out.
@@ -565,7 +570,7 @@ impl Runtime {
             .await?
         {
             Value::Array(sinks) => Ok(sinks.into_iter().filter(Value::is_object).collect()),
-            _ => Err(eq_error(INVALID_DATA)),
+            _ => Err(Error::refusal(INVALID_DATA)),
         }
     }
 
@@ -907,7 +912,9 @@ impl Runtime {
             .find(|s| get(s, "name") == Some(&json!(target)))
         {
             Some(sink) if sink_level(sink)? == *level => Ok(()),
-            _ => Err(eq_error("The audio output did not confirm its new volume.")),
+            _ => Err(Error::refusal(
+                "The audio output did not confirm its new volume.",
+            )),
         }
     }
 
@@ -962,16 +969,16 @@ impl Runtime {
         if !saved.is_object()
             || !version.is_some_and(|v| [1, 2, 3].iter().any(|n| py::eq(v, &json!(n))))
         {
-            return Err(eq_error("Invalid audio restoration journal."));
+            return Err(Error::refusal("Invalid audio restoration journal."));
         }
         let previous = saved.get("previous").cloned().unwrap_or(Value::Null);
         if !previous.is_null() && !previous.is_string() {
-            return Err(eq_error("Invalid saved default output."));
+            return Err(Error::refusal("Invalid saved default output."));
         }
         let empty = json!([]);
         let pending = match saved.get("pending").unwrap_or(&empty) {
             Value::Array(list) if list.len() <= MAX_PENDING => list,
-            _ => return Err(eq_error("Invalid saved audio volumes.")),
+            _ => return Err(Error::refusal("Invalid saved audio volumes.")),
         };
         let mut entries = pending.iter().map(entry).collect::<Result<Vec<_>, _>>()?;
         let volume = saved.get("volume").cloned().unwrap_or(Value::Null);
@@ -981,7 +988,7 @@ impl Runtime {
             .unwrap_or(json!(false));
         if py::truthy(&volume) {
             let (Value::Object(_), Value::Bool(committed)) = (&volume, &committed) else {
-                return Err(eq_error("Invalid saved audio volume."));
+                return Err(Error::refusal("Invalid saved audio volume."));
             };
             let level = volume
                 .get(if *committed { "last" } else { "original" })
@@ -1004,17 +1011,16 @@ impl Runtime {
         }
         let (previous, entries) = match self.read_journal() {
             Ok(found) => found,
-            Err(e) if e.is_os() || is_value_error(&e) => {
+            Err(_) => {
                 // An unreadable journal must not block EQ forever; keep it for diagnosis.
                 std::fs::rename(
                     &self.journal,
                     self.journal.with_file_name("routing.invalid.json"),
                 )?;
-                return Err(eq_error(
+                return Err(Error::refusal(
                     "The previous audio restore record was unreadable and was set aside.",
                 ));
             }
-            Err(e) => return Err(e),
         };
         let settle = async {
             self.scan().await?;
@@ -1025,8 +1031,8 @@ impl Runtime {
                 match self.restore_level(&entry, &sinks).await {
                     Ok(true) => {}
                     Ok(false) => remaining.push(entry),
-                    Err(e) if e.name() == "ToolError" => remaining.push(entry), // try again later
-                    Err(e) if is_eq(&e) => {} // not confirmed: drop it, do not retry forever
+                    Err(e) if is(&e, NO_ANSWER) => remaining.push(entry), // try again later
+                    Err(e) if e.is_refusal() => {} // not confirmed: drop it, do not retry forever
                     Err(e) => return Err(e),
                 }
             }
@@ -1056,12 +1062,8 @@ impl Runtime {
             }
             Ok::<(), Error>(())
         };
-        settle.await.map_err(|e| {
-            if e.is_os() || is_value_error(&e) {
-                eq_error("Could not restore audio routing from the previous session.")
-            } else {
-                e
-            }
+        settle.await.map_err(|_| {
+            Error::refusal("Could not restore audio routing from the previous session.")
         })
     }
 
@@ -1075,20 +1077,17 @@ impl Runtime {
         speakers_only: bool,
     ) -> Result<(), Error> {
         if !self.supported {
-            return Err(eq_error(self.reason.clone().unwrap_or_default()));
+            return Err(Error::refusal(self.reason.clone().unwrap_or_default()));
         }
         if self.has_process() {
             self.stop(false).await?;
         }
-        match self.recover().await {
-            Err(e) if is_eq(&e) => {} // A DeckyEQ 1.0 journal must never block EQ.
-            other => other?,
-        }
+        let _ = self.recover().await; // A DeckyEQ 1.0 journal must never block EQ.
         let start = now();
         loop {
             self.scan().await?;
             if self.closing.get() {
-                return Err(eq_error("DeckyEQ is unloading."));
+                return Err(Error::refusal("DeckyEQ is unloading."));
             }
             if !self.st.borrow().sink_present || now() - start >= STALE_SINK_SECONDS {
                 break;
@@ -1101,13 +1100,13 @@ impl Runtime {
         {
             let st = self.st.borrow();
             if st.sink_present && st.sink_owner != json!(self.owner) {
-                return Err(eq_error(
+                return Err(Error::refusal(
                     "Another DeckyEQ audio node is already active. Reload Decky before enabling EQ.",
                 ));
             }
         }
         if !self.stage_library.is_file() {
-            return Err(eq_error(format!(
+            return Err(Error::refusal(format!(
                 "DeckyEQ's audio stage ({STAGE}) is missing. Reinstall the plugin."
             )));
         }
@@ -1143,7 +1142,7 @@ impl Runtime {
             None => filter,
         };
         let (pipewire, config) =
-            filter.ok_or_else(|| Error::os(Some(2), "pipewire is not on the PATH"))?;
+            filter.ok_or_else(|| Error::os(Some(dk::ENOENT), "pipewire is not on the PATH"))?;
         let mut command = Command::new(pipewire);
         command
             .arg("-c")
@@ -1183,12 +1182,12 @@ impl Runtime {
         let deadline = now() + START_SECONDS;
         loop {
             if self.closing.get() {
-                return Err(eq_error("DeckyEQ is unloading."));
+                return Err(Error::refusal("DeckyEQ is unloading."));
             }
             if self.returncode().is_some() {
                 sleep(SETTLE_SECONDS).await; // Its last words may still be in the pipe.
                 let log = private(&self.log_text());
-                return Err(eq_error(format!(
+                return Err(Error::refusal(format!(
                     "PipeWire could not start the equalizer: {}",
                     py::tail(&log, 240)
                 )));
@@ -1203,9 +1202,9 @@ impl Runtime {
                     return Err(output_gone("Selected output is not connected."));
                 }
                 if self.st.borrow().linked {
-                    return Err(tool_error("WirePlumber has not linked the equalizer yet."));
+                    return Err(no_answer("WirePlumber has not linked the equalizer yet."));
                 }
-                return Err(eq_error(
+                return Err(Error::refusal(
                     "WirePlumber did not insert the equalizer in front of the output. DeckyEQ needs WirePlumber 0.5 or newer (SteamOS 3.7+).",
                 ));
             }
@@ -1307,7 +1306,7 @@ impl Runtime {
                 return Ok(true);
             }
         }
-        Err(eq_error(
+        Err(Error::refusal(
             "PipeWire did not confirm the new EQ settings. The change was not saved.",
         ))
     }
@@ -1380,7 +1379,7 @@ impl Runtime {
             .iter()
             .any(|(k, _)| graph::get(&actual, k).is_none())
         {
-            return Err(eq_error(
+            return Err(Error::refusal(
                 "The audio node no longer exposes the expected EQ controls.",
             ));
         }
@@ -1537,7 +1536,7 @@ fn entry(value: &Value) -> Result<Value, Error> {
     );
     let (Some(Value::String(target)), Some(Value::String(port)), Some(Value::Bool(force))) = fields
     else {
-        return Err(eq_error("Invalid saved audio volume."));
+        return Err(Error::refusal("Invalid saved audio volume."));
     };
     let level = level_of(get(value, "level").unwrap_or(&Value::Null))?;
     Ok(json!({"target": target, "port": port, "force": force, "level": level_json(&level)}))
@@ -1545,7 +1544,9 @@ fn entry(value: &Value) -> Result<Value, Error> {
 
 fn level_of(value: &Value) -> Result<Level, Error> {
     if !value.is_object() {
-        return Err(eq_error("The audio output returned an invalid volume."));
+        return Err(Error::refusal(
+            "The audio output returned an invalid volume.",
+        ));
     }
     checked_level(get(value, "values"), get(value, "mute"))
 }
@@ -1563,10 +1564,12 @@ async fn bounded(
         let n = stream
             .read(&mut buffer)
             .await
-            .map_err(|_| tool_error(UNREACHABLE))?;
+            .map_err(|_| no_answer(UNREACHABLE))?;
         if n == 0 {
             if size > limit {
-                return Err(eq_error("Audio service response exceeded its size limit."));
+                return Err(Error::refusal(
+                    "Audio service response exceeded its size limit.",
+                ));
             }
             return Ok(kept);
         }

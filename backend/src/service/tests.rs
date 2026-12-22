@@ -314,11 +314,10 @@ fn an_unexpected_error_reaches_the_panel_without_its_text() {
     let dir = Scratch::new();
     let service = service(dir.path());
     *service.runtime.fake.borrow_mut() = Some(Rc::new(|_: &str, _: &[String]| {
-        Err(Error::new("KeyError", "/home/deck/private"))
+        Err(Error::other("/home/deck/private"))
     }));
     block_on(async {
-        let error = "Unexpected error (KeyError). Details are in the Decky log.";
-        refused(&service, "enable", json!({"enabled": true}), error).await;
+        refused(&service, "enable", json!({"enabled": true}), UNEXPECTED).await;
     });
 }
 

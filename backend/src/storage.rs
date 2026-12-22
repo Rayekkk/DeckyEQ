@@ -11,7 +11,7 @@ use dk::Error;
 use dk::fs::{Content, Json, Status, WriteOptions};
 use serde_json::Value;
 
-use crate::model::{MAX_IMPORT_BYTES, eq_error, initial_state, portable_state, validate_state};
+use crate::model::{MAX_IMPORT_BYTES, initial_state, portable_state, validate_state};
 use crate::names::slug;
 use crate::py;
 
@@ -19,6 +19,8 @@ use crate::py;
 pub const MAX_SETTINGS_BYTES: usize = 4 * 1024 * 1024;
 /// DeckyEQ 1.0-1.1: the previous good settings.
 const LEGACY_BACKUP: &str = "settings.last-good.json";
+/// Linux's "Not a directory".
+const ENOTDIR: i32 = 20;
 const RECOVERED: &str = "Recovered the last good settings. Check your most recent edits.";
 
 /// `os.path.abspath(path)`: absolute, `.` and `..` resolved by name.
@@ -46,13 +48,13 @@ fn is_symlink(path: &Path) -> bool {
 pub fn safe_directory(path: &Path) -> Result<PathBuf, Error> {
     let path = abspath(path);
     if is_symlink(&path) {
-        return Err(eq_error(
+        return Err(Error::refusal(
             "A settings or export directory is a symbolic link.",
         ));
     }
     for part in path.ancestors() {
         if part.exists() && !part.is_dir() {
-            return Err(eq_error("A directory path points to a file."));
+            return Err(Error::refusal("A directory path points to a file."));
         }
     }
     make_dirs(&path)?;
@@ -169,7 +171,7 @@ impl Store {
             Err(e) if e.is_os() => {
                 // E.g. no permission: start from the last good copy without writing anything, as 1.1 did.
                 let unreadable =
-                    || eq_error("Settings could not be read. Existing files were preserved.");
+                    || Error::refusal("Settings could not be read. Existing files were preserved.");
                 let saved = dk::fs::read_bytes(&self.backup, MAX_SETTINGS_BYTES, Some(true))
                     .and_then(|data| dk::json::parse(&data, Some(&check)))
                     .map_err(|_| unreadable())?;
@@ -180,7 +182,7 @@ impl Store {
         };
         match loaded.status {
             Status::Missing => Ok(initial_state()),
-            Status::Lost => Err(eq_error(
+            Status::Lost => Err(Error::refusal(
                 "Settings could not be read. Existing files were preserved; restore a valid backup before editing.",
             )),
             status => {
@@ -206,7 +208,7 @@ impl Store {
             &settings_options(&check),
         )
         .map(|_| ())
-        .map_err(|_| eq_error("Settings could not be saved. Check free space."))
+        .map_err(|_| Error::refusal("Settings could not be saved. Check free space."))
     }
 }
 
@@ -253,18 +255,18 @@ impl PresetFiles {
     fn inside_home(&self, path: Option<&Value>) -> Result<PathBuf, Error> {
         let raw = match path {
             Some(Value::String(p)) if !p.is_empty() && p.chars().count() <= 4096 => p,
-            _ => return Err(eq_error("Choose a path in your home directory.")),
+            _ => return Err(Error::refusal("Choose a path in your home directory.")),
         };
         if !raw.starts_with('/') {
-            return Err(eq_error("An absolute file path is required."));
+            return Err(Error::refusal("An absolute file path is required."));
         }
         if raw.contains('\0') {
             // resolve() raises ValueError on a null byte, which 1.2.0 answers as a path outside home.
-            return Err(eq_error("Choose a path inside your home directory."));
+            return Err(Error::refusal("Choose a path inside your home directory."));
         }
         let candidate = resolve(Path::new(raw));
         if !below(&candidate, &self.home) {
-            return Err(eq_error("Choose a path inside your home directory."));
+            return Err(Error::refusal("Choose a path inside your home directory."));
         }
         for part in lexical_chain(raw) {
             // Links inside the home folder are refused; links above it (such as /home itself) are not.
@@ -273,7 +275,7 @@ impl PresetFiles {
                     .parent()
                     .is_some_and(|p| below(&resolve(p), &self.home))
             {
-                return Err(eq_error(
+                return Err(Error::refusal(
                     "Symbolic link paths are not supported for preset exchange.",
                 ));
             }
@@ -286,23 +288,26 @@ impl PresetFiles {
         let path = self.inside_home(path)?;
         let suffix = suffix(&path);
         if suffix.to_lowercase() != ".json" {
-            return Err(eq_error("Choose a .json preset file."));
+            return Err(Error::refusal("Choose a .json preset file."));
         }
         let raw = dk::fs::read_bytes(&path, MAX_IMPORT_BYTES, Some(true)).map_err(|e| {
-            match e.name() {
-                "FileNotFoundError" | "NotADirectoryError" => {
-                    eq_error("That file is no longer there. Choose another one.")
+            match e.errno() {
+                Some(dk::ENOENT | ENOTDIR) => {
+                    Error::refusal("That file is no longer there. Choose another one.")
                 }
-                dk::fs::UNSAFE_PATH => eq_error("Choose a regular preset file."),
-                _ if e.is_os() => eq_error("That file cannot be read. Choose another one."),
-                _ => eq_error(format!(
+                _ if e.name() == dk::fs::UNSAFE_PATH => {
+                    Error::refusal("Choose a regular preset file.")
+                }
+                _ if e.is_os() => Error::refusal("That file cannot be read. Choose another one."),
+                _ => Error::refusal(format!(
                     "Preset files must be no larger than {} KiB.",
                     MAX_IMPORT_BYTES / 1024
                 )),
             }
         })?;
         let raw = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
-        String::from_utf8(raw.to_vec()).map_err(|_| eq_error("Preset files must use UTF-8 text."))
+        String::from_utf8(raw.to_vec())
+            .map_err(|_| Error::refusal("Preset files must use UTF-8 text."))
     }
 
     /// `write(document, title, directory)`: a new file (never replacing one) in the folder, its path.
@@ -317,7 +322,7 @@ impl PresetFiles {
         let folder = self.inside_home(Some(directory))?;
         let slug = slug(title);
         let payload = format!("{}\n", dk::json::dumps(document, Some(2)));
-        let cannot = || eq_error("Cannot save there. Choose another folder.");
+        let cannot = || Error::refusal("Cannot save there. Choose another folder.");
         safe_directory(&folder).map_err(|e| if e.is_os() { cannot() } else { e })?;
         for index in 1..=1000 {
             let name = if index == 1 {
@@ -332,7 +337,7 @@ impl PresetFiles {
                 Err(_) => return Err(cannot()),
             }
         }
-        Err(eq_error(
+        Err(Error::refusal(
             "Too many exports with this name. Choose another folder.",
         ))
     }

@@ -261,11 +261,8 @@ fn broken_answers_from_the_audio_tools_are_named_as_such() {
     };
     for broken in ["5", "null", "{\"name\": 1}", "\"text\"", "[1"] {
         let e = set(broken).unwrap_err();
-        assert_eq!(
-            (e.name(), e.message()),
-            ("EQError", INVALID_DATA),
-            "{broken}"
-        );
+        assert!(e.is_refusal() && !is(&e, NO_ANSWER), "{broken}: {e}");
+        assert_eq!(e.message(), INVALID_DATA, "{broken}");
     }
     // An entry that is no sink is passed over, the sink after it is still found.
     set(
@@ -274,7 +271,7 @@ fn broken_answers_from_the_audio_tools_are_named_as_such() {
     )
     .unwrap();
     let e = set("[7]").unwrap_err();
-    assert_eq!(e.name(), "EQError", "{e}");
+    assert!(e.is_refusal() && !is(&e, NO_ANSWER), "{e}");
 }
 
 #[test]
@@ -451,7 +448,7 @@ mod processes {
         let e = run("1", "no such thing").unwrap_err();
         assert_eq!(
             (e.name(), e.message()),
-            ("ToolError", "pw-cli: no such thing")
+            (NO_ANSWER, "pw-cli: no such thing")
         );
         assert_eq!(
             run("1", "").unwrap_err().message(),
@@ -472,7 +469,7 @@ mod processes {
         let runtime = with_tool(dir.path(), "pw-dump", &hang);
         block_on(async {
             let e = runtime.run("pw-dump", &[]).await.unwrap_err();
-            assert_eq!((e.name(), e.message()), ("ToolError", UNREACHABLE));
+            assert_eq!((e.name(), e.message()), (NO_ANSWER, UNREACHABLE));
             let pid = std::fs::read_to_string(&pid).unwrap();
             let process = PathBuf::from(format!("/proc/{}", pid.trim()));
             for _ in 0..100 {

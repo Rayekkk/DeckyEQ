@@ -14,14 +14,15 @@ use std::rc::Rc;
 
 use dk::Error;
 use dk::plugin::{error, info, warn};
+use dk::rpc::UNEXPECTED;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
+use crate::failure::{NO_ANSWER, NODE_GONE, OUTPUT_GONE, is, shown};
 use crate::graph::{SINK_NAME, headroom_json};
 use crate::model::{
-    self, FACTORY_IDS, MAX_GAMES, MAX_PRESETS, create_preset, decode_import, eq_error,
-    export_document, flat_eq, is_appid, is_eq, presets, selected_preset, switch_scope, validate_eq,
-    validate_state,
+    self, FACTORY_IDS, MAX_GAMES, MAX_PRESETS, create_preset, decode_import, export_document,
+    flat_eq, is_appid, presets, selected_preset, switch_scope, validate_eq, validate_state,
 };
 use crate::names::{folded, game_name, name};
 use crate::py;
@@ -60,20 +61,6 @@ pub const HANDLERS: [&str; 13] = [
 ];
 const UNLOADING: &str = "DeckyEQ is unloading.";
 
-fn is(e: &Error, name: &str) -> bool {
-    e.name() == name
-}
-
-/// A task's error when it panicked (a bug): the lock and every cell were released on the way out.
-pub(crate) fn panicked(e: tokio::task::JoinError) -> Error {
-    let text = e.try_into_panic().ok().and_then(|p| {
-        p.downcast_ref::<&str>()
-            .map(|s| s.to_string())
-            .or_else(|| p.downcast_ref::<String>().cloned())
-    });
-    Error::new("PanicException", text.unwrap_or_default())
-}
-
 /// `future` in its own task, so its panic is an error; it is aborted with the caller, as an inline await would end.
 async fn caught<T: 'static>(
     future: impl std::future::Future<Output = T> + 'static,
@@ -83,7 +70,7 @@ async fn caught<T: 'static>(
     task.join_next()
         .await
         .expect("a task was spawned")
-        .map_err(panicked)
+        .map_err(|_| dk::panicked())
 }
 
 pub struct Service {
@@ -98,6 +85,8 @@ pub struct Service {
     pub phase: RefCell<String>,
     message: RefCell<String>,
     error: RefCell<Option<String>>,
+    /// The unexpected error the monitor logged last: a repeating one is logged once.
+    monitor_bug: RefCell<Option<String>>,
     /// Why the running game's sound could not be switched; the toast stays short.
     game_error: RefCell<Option<String>>,
     /// Held through a change to the settings: an action, a game switch, a save of slider edits.
@@ -146,6 +135,7 @@ impl Service {
             phase: RefCell::new("off".into()),
             message: RefCell::new("EQ is off, so changes are not heard.".into()),
             error: RefCell::new(None),
+            monitor_bug: RefCell::new(None),
             game_error: RefCell::new(None),
             changes: tokio::sync::Mutex::new(()),
             lock: tokio::sync::Mutex::new(()),
@@ -198,7 +188,7 @@ impl Service {
             }
             .await;
             match result {
-                Err(e) if is(&e, "ToolError") => self.owe(), // e.g. at boot: the monitor retries
+                Err(e) if is(&e, NO_ANSWER) => self.owe(), // e.g. at boot: the monitor retries
                 Err(e) => self.failed(&e), // never leave the plugin without a monitor
                 Ok(()) => {}
             }
@@ -230,7 +220,7 @@ impl Service {
     }
 
     fn failed(&self, e: &Error) {
-        *self.error.borrow_mut() = Some(e.shown());
+        *self.error.borrow_mut() = Some(shown(e));
         self.set_phase(
             "error",
             "Audio changes are paused. Check your output, then use Reconnect EQ.",
@@ -293,11 +283,17 @@ impl Service {
                 .and_then(|r| r);
             if let Err(e) = result {
                 // Unexpected tool output must pause audio, never end monitoring.
-                if !is_eq(&e) && Some(e.shown()) != *self.error.borrow() {
-                    error!("The DeckyEQ audio monitor failed: {e}");
+                if !e.is_refusal() {
+                    let text = e.to_string();
+                    let known = self.error.borrow().is_some()
+                        && self.monitor_bug.borrow().as_ref() == Some(&text);
+                    if !known {
+                        error!("The DeckyEQ audio monitor failed: {text}");
+                    }
+                    *self.monitor_bug.borrow_mut() = Some(text);
                 }
                 let enabled = self.data.borrow()["enabled"] == json!(true);
-                if is(&e, "ToolError")
+                if is(&e, NO_ANSWER)
                     && (self.tool_errors.get() < TOOL_RETRIES || !enabled || !self.answered.get())
                 {
                     // A tool that did not answer says nothing about the sound: keep it playing, look again shortly.
@@ -357,7 +353,7 @@ impl Service {
                     )
                     .await
                 {
-                    Err(e) if is(&e, "NodeGone") => self.rebuild(&data).await?,
+                    Err(e) if is(&e, NODE_GONE) => self.rebuild(&data).await?,
                     other => other?,
                 }
                 self.tool_errors.set(0);
@@ -377,7 +373,7 @@ impl Service {
     /// `_rebuild(data)`: PipeWire restarted under the filter (its node is gone): build it again, no error.
     async fn rebuild(self: &Rc<Self>, data: &Value) -> Result<(), Error> {
         match self.start_filter(data).await {
-            Err(e) if is(&e, "OutputGone") => {} // Nothing runs now; sync finds where the output went.
+            Err(e) if is(&e, OUTPUT_GONE) => {} // Nothing runs now; sync finds where the output went.
             other => other?,
         }
         self.sync(data, 0.0).await
@@ -409,7 +405,7 @@ impl Service {
         if !runtime.supported {
             let reason = runtime.reason.clone().unwrap_or_default();
             if enabled {
-                return Err(eq_error(reason));
+                return Err(Error::refusal(reason));
             }
             self.set_phase("unavailable", &reason);
             return Ok(());
@@ -461,7 +457,7 @@ impl Service {
                 reason
             };
             runtime.stop(false).await?;
-            self.failed(&eq_error(format!("The equalizer stopped: {reason}")));
+            self.failed(&Error::refusal(format!("The equalizer stopped: {reason}")));
             return Ok(());
         }
         let started = async {
@@ -471,13 +467,13 @@ impl Service {
                 let boost = py::number(&data["boost"]).unwrap_or(0.0);
                 match runtime.apply(&data["working"], max_age, boost).await {
                     // PipeWire restarted under the filter: build it again, no error.
-                    Err(e) if is(&e, "NodeGone") => self.start_filter(data).await,
+                    Err(e) if is(&e, NODE_GONE) => self.start_filter(data).await,
                     other => other,
                 }
             }
         };
         match started.await {
-            Err(e) if is(&e, "OutputGone") => {
+            Err(e) if is(&e, OUTPUT_GONE) => {
                 // Unplugged, or headphones plugged in, while starting: nothing runs; the next event looks again.
                 let bypassed = speakers_only
                     && runtime
@@ -578,7 +574,7 @@ impl Service {
         let this = self.clone();
         let result = tokio::task::spawn_local(async move { this.switch_game(game).await })
             .await
-            .map_err(panicked)?;
+            .map_err(|_| dk::panicked())?;
         self.report();
         Ok(result)
     }
@@ -607,15 +603,15 @@ impl Service {
                 if !py::truthy(&self.data.borrow()["scope"]) {
                     *self.game.borrow_mut() = game.clone();
                 }
-                if self.game_error.borrow().as_deref() != Some(e.shown().as_str()) {
+                if self.game_error.borrow().as_deref() != Some(shown(&e).as_str()) {
                     let which = if scope.is_empty() { "none" } else { &scope };
                     warn!(
                         "Could not switch to the sound for game {which}: {}",
                         e.message()
                     );
                 }
-                *self.game_error.borrow_mut() = Some(e.shown());
-                return json!({"ok": false, "error": e.shown(), "state": self.snapshot()});
+                *self.game_error.borrow_mut() = Some(shown(&e));
+                return json!({"ok": false, "error": shown(&e), "state": self.snapshot()});
             }
             self.switched.set(self.revision.get());
             let sound = if scope.is_empty() {
@@ -649,7 +645,7 @@ impl Service {
         let result =
             tokio::task::spawn_local(async move { this.transaction(&act, &load, &rev).await })
                 .await
-                .map_err(panicked)?;
+                .map_err(|_| dk::panicked())?;
         let name = py::head(&py::str_of(action), 32).to_owned();
         if result["ok"] != json!(true) {
             warn!("Action {name} refused: {}", py::str_of(&result["error"]));
@@ -670,25 +666,16 @@ impl Service {
         match self.act(action, payload, revision).await {
             Ok(answer) => answer,
             // Reported to the panel, never a raw error to the loader.
-            Err(e) if is_eq(&e) => {
-                let error = if e.message().is_empty() {
-                    e.name().to_owned()
-                } else {
-                    e.message().to_owned()
-                };
-                json!({"ok": false, "error": error, "state": self.snapshot()})
+            Err(e) if e.is_refusal() => {
+                json!({"ok": false, "error": e.message(), "state": self.snapshot()})
             }
             Err(e) => {
-                // A bug: its text may name a path, so the panel gets only its type.
+                // A bug: its text may name a path, so only the log has it.
                 error!(
                     "DeckyEQ action {} failed: {e}",
                     py::head(&py::str_of(action), 32)
                 );
-                let error = format!(
-                    "Unexpected error ({}). Details are in the Decky log.",
-                    e.name()
-                );
-                json!({"ok": false, "error": error, "state": self.snapshot()})
+                json!({"ok": false, "error": UNEXPECTED, "state": self.snapshot()})
             }
         }
     }
@@ -700,7 +687,7 @@ impl Service {
         revision: &Value,
     ) -> Result<Value, Error> {
         if self.closed.get() {
-            return Err(eq_error(UNLOADING));
+            return Err(Error::refusal(UNLOADING));
         }
         let revision = if py::is_int(revision) {
             revision.as_i64()
@@ -708,39 +695,39 @@ impl Service {
             None
         };
         if revision.is_some_and(|r| r < self.switched.get()) {
-            return Err(eq_error(
+            return Err(Error::refusal(
                 "The game's sound was switched. Your change was not applied; try again.",
             ));
         }
         if revision != Some(self.revision.get()) {
-            return Err(eq_error(
+            return Err(Error::refusal(
                 "Settings changed meanwhile. Check them and try again.",
             ));
         }
         let Some(fields) = payload.as_object() else {
-            return Err(eq_error("Invalid request."));
+            return Err(Error::refusal("Invalid request."));
         };
         // The sound the panel showed when the user acted; a game that started or ended since has switched it.
         if let Some(scope) = fields.get("scope")
             && !py::eq(scope, &self.data.borrow()["scope"])
         {
-            return Err(eq_error(
+            return Err(Error::refusal(
                 "The running game changed. Check the sound and try again.",
             ));
         }
         if action == "refresh" {
             let _guard = self.lock.lock().await;
             if let Err(e) = self.sync(&self.data(), 0.0).await {
-                if is(&e, "ToolError") {
+                if is(&e, NO_ANSWER) {
                     self.owe();
                     return Err(e);
                 }
-                if !is_eq(&e) {
+                if !e.is_refusal() {
                     error!("Reconnecting EQ failed: {e}");
                 }
                 let _ = self.runtime.stop(false).await; // Like the monitor: no half-applied filter stays.
                 self.failed(&e);
-                return Err(eq_error(e.shown()));
+                return Err(Error::refusal(shown(&e)));
             }
             return Ok(json!({"ok": true, "state": self.snapshot()}));
         }
@@ -750,7 +737,7 @@ impl Service {
         }
         let name = match action {
             Value::String(name) if HANDLERS.contains(&name.as_str()) => name.clone(),
-            _ => return Err(eq_error("Unknown DeckyEQ action.")),
+            _ => return Err(Error::refusal("Unknown DeckyEQ action.")),
         };
         let mut updated = self.data();
         let note = self.handle(&name, &mut updated, payload).await?;
@@ -789,7 +776,7 @@ impl Service {
             if draft_only && (phase == "active" || phase == "standby") && self.runtime.running() {
                 let boost = py::number(&updated["boost"]).unwrap_or(0.0);
                 match self.runtime.apply(&updated["working"], 0.0, boost).await {
-                    Err(e) if is(&e, "NodeGone") => self.rebuild(&updated).await?, // a slider edit needs no rescan
+                    Err(e) if is(&e, NODE_GONE) => self.rebuild(&updated).await?, // a slider edit needs no rescan
                     other => other?,
                 }
             } else if !audio.is_empty() && !kept {
@@ -820,10 +807,10 @@ impl Service {
             Ok::<(), Error>(())
         };
         if let Err(e) = applied.await {
-            if !is_eq(&e) {
+            if !e.is_refusal() {
                 error!("Applying the change failed: {e}");
             }
-            let rollback = if is(&e, "ToolError") {
+            let rollback = if is(&e, NO_ANSWER) {
                 self.owe(); // A rollback would only time out again under the lock: the monitor does it.
                 Ok(())
             } else if !audio.is_empty() {
@@ -833,17 +820,21 @@ impl Service {
             };
             match rollback {
                 Ok(()) => {}
-                Err(r) if is(&r, "ToolError") => self.owe(),
+                Err(r) if is(&r, NO_ANSWER) => self.owe(),
                 Err(r) => {
-                    if !is_eq(&r) {
+                    if !r.is_refusal() {
                         error!("Restoring the previous sound failed: {r}");
                     }
                     let runtime = self.runtime.clone();
                     let _ = caught(async move { runtime.stop(false).await }).await; // Without the filter, playback continues directly.
-                    self.failed(&eq_error(format!("{} Rollback: {}", e.shown(), r.shown())));
+                    self.failed(&Error::refusal(format!(
+                        "{} Rollback: {}",
+                        shown(&e),
+                        shown(&r)
+                    )));
                 }
             }
-            return Err(eq_error(e.shown()));
+            return Err(Error::refusal(shown(&e)));
         }
         drop(guard);
         *self.data.borrow_mut() = updated;
@@ -884,7 +875,7 @@ impl Service {
 
     fn draft_saved(&self, saved: Result<(), Error>) {
         if let Err(e) = saved {
-            let warning = format!("{DRAFT_WARNING}{}", e.shown());
+            let warning = format!("{DRAFT_WARNING}{}", shown(&e));
             if self.store.borrow().warning.as_deref() != Some(warning.as_str()) {
                 warn!("{DRAFT_WARNING}{}", e.message()); // Each later slider edit tries again: log once.
             }
@@ -906,7 +897,7 @@ impl Service {
         let all = match payload.get("all") {
             None => false,
             Some(Value::Bool(b)) => *b,
-            Some(_) => return Err(eq_error("Invalid export mode.")),
+            Some(_) => return Err(Error::refusal("Invalid export mode.")),
         };
         let data = self.data();
         let title = match all {
@@ -921,7 +912,7 @@ impl Service {
         // Off the plugin's thread: a folder on a stalled mount must not freeze it (status and unload included).
         tokio::task::spawn_blocking(move || files.write(&document, &title, directory.as_ref()))
             .await
-            .map_err(panicked)?
+            .map_err(|_| dk::panicked())?
     }
 
     /// The action handlers edit a copy of the settings and may return a note for the user.
@@ -944,12 +935,14 @@ impl Service {
             }
             "enable" => {
                 let Some(Value::Bool(enabled)) = field("enabled") else {
-                    return Err(eq_error("Invalid enable setting."));
+                    return Err(Error::refusal("Invalid enable setting."));
                 };
                 state["enabled"] = json!(enabled);
                 if *enabled && !py::truthy(&state["target"]) {
                     if !self.runtime.supported {
-                        return Err(eq_error(self.runtime.reason.clone().unwrap_or_default()));
+                        return Err(Error::refusal(
+                            self.runtime.reason.clone().unwrap_or_default(),
+                        ));
                     }
                     let (outputs, default) = self.runtime.scan().await?;
                     let speakers_only = state["speakers_only"] == json!(true);
@@ -960,14 +953,16 @@ impl Service {
                         })
                         .or_else(|| outputs.iter().find(|o| o["speaker"] == json!(true)));
                     let Some(target) = target else {
-                        return Err(eq_error("Choose a connected audio output in Output first."));
+                        return Err(Error::refusal(
+                            "Choose a connected audio output in Output first.",
+                        ));
                     };
                     state["target"] = target["name"].clone();
                 }
             }
             "output" => {
                 let Some(Value::Bool(speakers_only)) = field("speakers_only") else {
-                    return Err(eq_error("Invalid speaker port setting."));
+                    return Err(Error::refusal("Invalid speaker port setting."));
                 };
                 state["target"] = field("target").cloned().unwrap_or(Value::Null);
                 state["speakers_only"] = json!(speakers_only);
@@ -1004,7 +999,7 @@ impl Service {
                 if presets(state).iter().any(|p| {
                     folded(p["name"].as_str().unwrap_or_default()) == taken && p["id"] != id
                 }) {
-                    return Err(eq_error("A preset already uses that name."));
+                    return Err(Error::refusal("A preset already uses that name."));
                 }
                 state["presets"][index]["name"] = json!(title);
             }
@@ -1034,13 +1029,13 @@ impl Service {
             }
             "own_sound" => {
                 let Some(Value::Bool(enabled)) = field("enabled") else {
-                    return Err(eq_error("Invalid game sound setting."));
+                    return Err(Error::refusal("Invalid game sound setting."));
                 };
                 let game = self.game.borrow().clone();
                 let Some(game) =
                     game.filter(|g| field("appid").is_some_and(|a| py::eq(a, &g["appid"])))
                 else {
-                    return Err(eq_error(
+                    return Err(Error::refusal(
                         "The running game changed. Check the sound and try again.",
                     ));
                 };
@@ -1048,7 +1043,7 @@ impl Service {
                 if *enabled {
                     if state["games"].get(&appid).is_none() {
                         if state["games"].as_object().map_or(0, |g| g.len()) >= MAX_GAMES {
-                            return Err(eq_error(format!(
+                            return Err(Error::refusal(format!(
                                 "At most {MAX_GAMES} games can have their own sound. Forget one first."
                             )));
                         }
@@ -1072,7 +1067,7 @@ impl Service {
             "forget_game" => {
                 let appid = match field("appid") {
                     Some(Value::String(a)) if state["games"].get(a).is_some() => a.clone(),
-                    _ => return Err(eq_error("That game has no sound of its own.")),
+                    _ => return Err(Error::refusal("That game has no sound of its own.")),
                 };
                 if state["scope"] == appid.as_str() {
                     switch_scope(state, "");
@@ -1091,11 +1086,11 @@ impl Service {
                 let (files, path) = (self.files.clone(), field("path").cloned());
                 let text = tokio::task::spawn_blocking(move || files.read(path.as_ref()))
                     .await
-                    .map_err(panicked)??;
+                    .map_err(|_| dk::panicked())??;
                 let entries = decode_import(&text)?;
                 let room = MAX_PRESETS - state["presets"].as_array().map_or(0, Vec::len);
                 if entries.len() > room {
-                    return Err(eq_error(if room > 0 {
+                    return Err(Error::refusal(if room > 0 {
                         format!(
                             "This file has {} presets; there is room for {room}.",
                             entries.len()
@@ -1160,12 +1155,12 @@ impl Service {
 fn user_preset(state: &Value, factory_error: &str) -> Result<usize, Error> {
     let selected = &state["selected"];
     if FACTORY_IDS.iter().any(|id| selected == id) {
-        return Err(eq_error(factory_error));
+        return Err(Error::refusal(factory_error));
     }
     state["presets"]
         .as_array()
         .and_then(|list| list.iter().position(|p| &p["id"] == selected))
-        .ok_or_else(|| eq_error("Preset no longer exists. Try again."))
+        .ok_or_else(|| Error::refusal("Preset no longer exists. Try again."))
 }
 
 /// `_confirmed(state, payload)`: a confirmation dialog must not apply to a preset selected after it opened.
@@ -1173,7 +1168,7 @@ fn confirmed(state: &Value, payload: &Value) -> Result<(), Error> {
     if let Some(id) = payload.get("id")
         && !py::eq(id, &state["selected"])
     {
-        return Err(eq_error(
+        return Err(Error::refusal(
             "The selected preset changed. Check it and try again.",
         ));
     }

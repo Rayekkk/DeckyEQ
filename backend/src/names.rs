@@ -7,7 +7,7 @@
 use dk::Error;
 use unicode_general_category::{GeneralCategory as Category, get_general_category as category};
 
-use crate::model::{eq_error, name_length};
+use crate::model::name_length;
 
 // drawn as nothing
 const BLANKS: [char; 5] = ['\u{115f}', '\u{1160}', '\u{3164}', '\u{ffa0}', '\u{2800}'];
@@ -70,7 +70,7 @@ pub fn name(text: &str, stored: bool) -> Result<String, Error> {
     if fits && plain && (stored || shows()) {
         return Ok(trimmed.to_owned());
     }
-    Err(eq_error(format!(
+    Err(Error::refusal(format!(
         "Preset names must contain 1–{} printable characters.",
         name_length()
     )))
@@ -93,7 +93,7 @@ pub fn game_name(text: &str, stored: bool) -> Result<String, Error> {
     };
     let title = cleaned.trim();
     if chars.len() > 128 || chars.iter().any(char::is_ascii_control) || title.is_empty() {
-        return Err(eq_error("Invalid game name."));
+        return Err(Error::refusal("Invalid game name."));
     }
     Ok(title.to_owned())
 }
