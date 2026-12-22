@@ -1,16 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+import { errorText } from "@rayek/deckykit/frontend/result";
 import { cloneEQ, EQ, Result, sameEQ, Snapshot, Transport, View } from "./types";
 import { headroom } from "./headroom";
 
 const EDIT_DEBOUNCE_MS = 80;  // Coalesce slider drags into one backend write.
-/** Decky 4 rejects with an empty message: the text is then only in the last line of the Python traceback. */
-const text = (error: unknown) => {
-  if (!(error instanceof Error)) return String(error);
-  const { pythonTraceback } = error as { pythonTraceback?: unknown };
-  return error.message || (typeof pythonTraceback === "string"
-    ? pythonTraceback.trim().split("\n").pop()!.replace(/^[\w.]+: /, "") : "");
-};
 /** A path relative to the home folder when it is inside it (the toast has little room); otherwise as it is. */
 const fromHome = (path: string, home: string) => {
   const base = home.replace(/\/+$/, "");
@@ -42,7 +36,7 @@ export class Controller {
     this.listeners.forEach(listener => listener());
   }
   clearMessage = () => this.publish({ error: null, note: null });
-  reportError = (error: unknown) => this.publish({ error: text(error) });
+  reportError = (error: unknown) => this.publish({ error: errorText(error) });
 
   refresh = async (): Promise<void> => {
     if (this.disposed || this.view.busy || this.desired || this.drain) return;
@@ -60,7 +54,7 @@ export class Controller {
         }
       } catch (error) {
         if (epoch === this.epoch && !this.disposed)
-          this.publish({ connected: false, error: `Could not reach DeckyEQ. ${text(error)}` });
+          this.publish({ connected: false, error: `Could not reach DeckyEQ. ${errorText(error)}` });
       }
     })();
     this.reading = request;
@@ -113,7 +107,7 @@ export class Controller {
       } catch (error) {
         this.desired = this.desiredBoost = null;
         this.unconfirmed = true;
-        this.publish({ error: `Change not confirmed. ${text(error)}`, connected: false, saving: false });
+        this.publish({ error: `Change not confirmed. ${errorText(error)}`, connected: false, saving: false });
         return;
       }
     }
@@ -139,8 +133,8 @@ export class Controller {
       return result;
     } catch (error) {
       this.unconfirmed = true;  // The next successful poll must still say the action was not confirmed.
-      this.publish({ error: text(error), connected: false });
-      return { ok: false, error: text(error) };
+      this.publish({ error: errorText(error), connected: false });
+      return { ok: false, error: errorText(error) };
     } finally { this.publish({ busy: false }); }
   };
 
