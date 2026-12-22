@@ -179,6 +179,8 @@ def refusals():
         call("perform", "export", {"directory": 5}, 0),
         call("set_game", "12x", "Bad"),
         call("set_game", 5, None),
+        call("set_game", None, None),
+        call("set_game", "", ""),  # 1.2.0 took the 5
     ]
 
 
@@ -236,7 +238,7 @@ def main_case():
         r.game("1145360", "Hades", False),
         r("own_sound", {"enabled": True, "appid": "1145360"}),
         r("edit", {"eq": eq(treble=2)}),
-        r.game(None, None, True),
+        r.game("", "", True),
         r("edit", {"eq": eq(bass=2)}),
         r.game("1145360", "Hades II\u0007", True),
         r("own_sound", {"enabled": False, "appid": "1145360"}),
@@ -320,6 +322,43 @@ def broken_case():
     case("no-speakers", home("no-speakers", w), steps)
 
 
+def byhand_case():
+    """Settings edited by hand, still whole: another order and layout, whole numbers as 3 and 3.0, spaces around a
+    name, keys no version writes. Each kind of change is made once; whatever it does not touch stays."""
+    warm, night = "a" * 32, "b" * 32
+    bands = [{"q": 1.4, "gain": 3, "frequency": f, "type": "peaking"} for f in FLAT]
+    data = {"presets": [{"eq": eq(bands=bands, bass=4), "name": "Warm", "id": warm, "note": "mine"},
+                        {"id": night, "name": " Night ", "eq": eq(treble=-6, width=1)}],
+            "games": {"730": {"working": eq(bass=2, preamp=-3), "selected": warm, "name": "Counter-Strike 2",
+                              "later": [1]}},
+            "working": eq(bass=0.00001), "selected": "flat", "boost": 3, "speakers_only": True, "target": SPEAKERS,
+            "enabled": True, "version": 2, "theme": {"dark": 1.0}}
+    r = Revision()
+    steps = [
+        SETTLE, call("get_status"),
+        r("edit", {"eq": eq(treble=1.5)}),
+        r("select", {"id": night}),
+        r("rename", {"id": warm, "name": "Warmer"}),
+        r.game("730", "Counter-Strike 2", True),
+        r("edit", {"eq": eq(bass=-1)}),
+        r.game("", "", True),
+        r("output", {"target": SPEAKERS, "speakers_only": False}),
+        r("delete", {"id": night}),
+        {"lifecycle": "unload"},
+    ]
+    files = [("homebrew/settings/DeckyEQ/settings.json", json.dumps(data), 0o600)]
+    case("byhand", home("byhand", world(), files), steps)
+
+
+def releases_case():
+    """The settings 1.0 and 1.2 left (a library, sounds of games, a game's sound playing), one change to each."""
+    for version in ("1.0", "1.2"):
+        data = (REPO / "tests" / "fixtures" / f"settings-{version}.json").read_bytes()
+        files = [("homebrew/settings/DeckyEQ/settings.json", data, 0o600)]
+        steps = [SETTLE, call("get_status"), call("perform", "enable", {"enabled": False}, 0), {"lifecycle": "unload"}]
+        case(f"settings-{version}", home(f"settings-{version}", world(), files), steps)
+
+
 def main():
     shutil.rmtree(BUILD, ignore_errors=True)
     BUILD.mkdir()
@@ -328,6 +367,8 @@ def main():
     startup_case()
     legacy_case()
     broken_case()
+    byhand_case()
+    releases_case()
     print(f"cases written to {BUILD}")
 
 

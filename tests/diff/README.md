@@ -22,8 +22,7 @@ run together are compared too. Each case stays under the event monitor's 15 s he
 what runs.
 
 - `main`: every method with missing, extra and wrong arguments; every refusal (revisions, actions, payloads, names,
-  game ids, paths outside the home, and broken preset files: each of Python's JSON error texts and positions,
-  deep nesting); EQ turned on (the filter started neutral, then moved to the settings); edits
+  game ids, paths outside the home, and broken preset files: every kind of broken JSON, deep nesting); EQ turned on (the filter started neutral, then moved to the settings); edits
   that lower the level before the filters change and raise it only after they are read back; presets selected (one
   with a volume boost), reverted, reset, saved, renamed, deleted; exports (one file, the library, another folder);
   a game's own sound switched on, edited, left, forgotten; the output switched to the headset with Speakers only (the
@@ -37,6 +36,10 @@ what runs.
 - `broken`: an unreadable journal (set aside) and settings of a newer version (every change refused).
 - `crash`: PipeWire cannot start the filter (the error and its log), Reconnect fails the same way.
 - `no-speakers`: only the headset: EQ cannot pick an output until one is chosen.
+- `byhand`: settings edited by hand and still whole (another order, `3` and `3.0`, spaces around a name, keys no
+  version writes), each kind of change made once: what a change does not touch stays as it was.
+- `settings-1.0`, `settings-1.2`: the settings those versions left (a library; in 1.2 also two games' sounds, one of
+  them playing; 1.1 wrote the same as 1.2 but for spaces), and EQ turned off.
 
 Left out of the comparison: the backend's log, the random owner of the filter in its config (and in the answers, the
 random preset ids), and the stage library's path in the config: the two backends run from different plugin folders
@@ -54,23 +57,40 @@ Intended difference from 1.2.0, in `main`: an exported preset's file name keeps 
 replaced every character outside A-Z, a-z, 0-9, _ and - with `-`). Both exports of "Warm 🎧" write `Warm-🎧.json`
 (1.2.0: `Warm.json`) and the export of "Głośniki" writes `Głośniki.json` (1.2.0: `G-o-niki.json`), so diff.py reports
 the paths in those three answers and the three files under both names, and `masked.py` the same three files (their
-bytes are identical). Every other answer and file is identical.
+bytes are identical).
 
-Also intended, in `main`: an action that is not a name (a list, a map) is an unknown action (1.2.0: an unexpected
-`TypeError`), and a preset file nested more than 128 levels deep is "nested too deeply" (1.2.0 read on until its stack
-ran out, then showed the interpreter's own text about it).
+Also intended:
+
+- `main`: a call the panel never sends (a wrong number of arguments, an unknown action, a value missing or of a wrong
+  type) gets `Unexpected error. Details are in the Decky log.` without a state and changes nothing. 1.2.0 named
+  Python's exception class there, or refused in words of its own (`Unknown DeckyEQ action.`, `Invalid enable
+  setting.`), and took a few: a number as a game's id, no id as the selected preset.
+- `main`: a preset file that is no JSON is refused with the same `Invalid preset JSON: `, but the reason after it is
+  serde's (`trailing comma at line 1 column 43`), not Python's. Nesting deeper than 64 levels is refused too, and a
+  number too large for a float (`1e999`) is such a reason, where 1.2.0 read it as infinity and refused what it was for.
+- `byhand`: keys DeckyEQ does not know stay in the settings, beside the settings, in a preset and in a game; 1.2.0
+  dropped them at the first change. A number below 0.0001 is written `0.00001` instead of `1e-05`, in the settings and
+  in the filter's controls: the same number.
+
+Every other answer and file is identical.
 
 Known differences from 1.2.0, not in the cases:
 
 - Integers beyond 64 bits in a preset file are read as floats (every number DeckyEQ reads must be far smaller, so the
-  answer is the same); a lone surrogate (`"\ud800"`) in a preset file is read as U+0000 (both are refused as names).
-- The audio tools' JSON nested deeper than 128 levels is "invalid data"; 1.2.0 read it. An answer that is JSON but no
+  answer is the same); a lone surrogate (`"\ud800"`) in a preset file is broken JSON (1.2.0 refused it as a name).
+- Two preset names are the same when their lower case is: `Straße` and `STRASSE` are two names now, and so are names
+  that differ only in a ligature (`ﬁ`), `ŉ`, `ſ`, a final `ς`, a Greek iota below or a Cherokee letter's case. 1.2.0
+  folded these too. Presets already saved are not touched.
+- Names, files and numbers of every other kind are read as before: which characters a name may have was compared for
+  every Unicode character.
+- The audio tools' JSON nested deeper than 128 levels, with `NaN` or `Infinity` in it, is "invalid data"; 1.2.0 read it. An answer that is JSON but no
   list of sinks is "invalid data" too, and entries that are no sinks are skipped; 1.2.0 failed with an unexpected error.
 - Settings are written on another thread and the sound's lock is free meanwhile; 1.2.0 stopped until the card was done.
 - The filter's config is written without a flush to the card: it is written anew for every start.
 - `pw-dump` objects whose `info` or `params` are not maps are skipped; 1.2.0 failed with an unexpected error.
 - The filter runs in its own process group; 1.2.0 started it in its own session (no terminal either way).
-- An unexpected error is named `PanicException` (a bug in the Rust code) instead of Python's own exception class.
+- An unexpected error has no name in the panel, also as the reason EQ paused; the log has it. After one in the middle
+  of a change the previous settings and sound come back (`backend/src/service/attempts.rs`).
 - `python3` is no longer one of the required tools: 1.2.0 ran on it, the Rust backend never does, so a system with
   the four audio tools and no `python3` is supported (1.2.0 called it unsupported). The cases put `python3` on the
   path (`/usr/bin`), so they do not show it.
