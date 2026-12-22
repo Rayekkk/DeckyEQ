@@ -473,8 +473,8 @@ output instead of leaving it to WirePlumber, with the volume and mute that were 
 Unplugging the target, also while the filter is starting, waits for it; reconnecting it
 resumes with the saved settings.
 
-Turning **Enable EQ** off or unloading the plugin only terminates the owned filter
-process, while keeping the preset library.
+Apart from that, turning **Enable EQ** off or unloading the plugin only terminates the
+owned filter process, while keeping the preset library.
 
 The plugin never terminates an unrelated process. A pre-existing DeckyEQ sink
 that it does not own blocks activation with an explanatory error.

@@ -681,6 +681,65 @@ fn a_filter_that_ends_never_makes_the_sound_louder_whatever_fails_once() {
     });
 }
 
+#[test]
+fn an_unload_in_the_middle_of_a_pass_or_a_change_moves_the_volume_once() {
+    const MIDDLES: [Attempt; 4] = [
+        (&[SPEAKERS, ON], Event, headphones),
+        (&[ON], Event, same),
+        (&[ON], REFRESH, same),
+        (&[ON], OFF, same),
+    ];
+    together(async {
+        let mut all: Vec<Pin<Box<dyn Future<Output = ()>>>> = vec![];
+        for attempt in MIDDLES {
+            for muted in [false, true] {
+                for turns in 0..40 {
+                    all.push(Box::pin(async move {
+                        let step = attempt.1;
+                        let what = format!("{step:?}, muted {muted}, after {turns} turns");
+                        let s = Session::ready(attempt).await;
+                        chosen(&s, UNITY_VOLUME / 2, muted);
+                        s.audio.borrow_mut().loudest = 0;
+                        let unload = async {
+                            for _ in 0..turns {
+                                tokio::task::yield_now().await;
+                            }
+                            s.service.abandon().await;
+                        };
+                        if let Event = step {
+                            let this = s.service.clone();
+                            let pass = tokio::task::spawn_local(async move {
+                                let _guard = this.lock.lock().await;
+                                let _ = this.sync(&this.data(), VERIFY_SECONDS).await;
+                            });
+                            *s.service.monitor.borrow_mut() = Some(pass);
+                            unload.await;
+                        } else {
+                            tokio::join!(s.take(step), unload);
+                        }
+                        let runtime = &s.service.runtime;
+                        s.until("ended", || {
+                            !runtime.has_process() || runtime.returncode().is_some()
+                        })
+                        .await;
+                        assert_eq!(s.level(0), 22932, "{what}");
+                        let mute = s.audio.borrow().sinks[0]["mute"] == json!(true);
+                        assert_eq!(mute, muted, "{what}");
+                        assert_eq!(s.audio.borrow().default, SPEAKER, "{what}");
+                        let loudest = s.audio.borrow().loudest;
+                        assert!(
+                            loudest <= if muted { 0 } else { 22932 },
+                            "{what}: {loudest}"
+                        );
+                        s.end().await;
+                    }));
+                }
+            }
+        }
+        all
+    });
+}
+
 /// The tool does not answer these from now on.
 fn silent<const N: usize>(s: &Session, calls: [&[&str]; N]) {
     let calls = calls.map(|call| call.iter().map(|&arg| arg.to_owned()).collect());

@@ -673,18 +673,22 @@ mod processes {
         });
     }
 
-    /// Unloads twice while Steam plays to DeckyEQ at `own`; `list` answers the list of the outputs. What pactl changed.
-    async fn unloaded(dir: &Path, own: i64, list: &str) -> String {
+    /// Long enough for the tools on a busy machine.
+    const PATIENT: f64 = 2.0;
+
+    /// Unloads twice while Steam plays to DeckyEQ at `own`; pactl runs `trouble` first. What it changed.
+    async fn unloaded(dir: &Path, own: i64, trouble: &str, handoff: f64) -> String {
         let log = dir.join("log");
         let sink = |name: &str, volume: i64| json!({"name": name, "mute": false, "volume": {"mono": {"value": volume}}});
         let sinks = json!([sink("alsa_output.speakers", 45864), sink(SINK_NAME, own)]);
         std::fs::write(dir.join("sinks"), sinks.to_string()).unwrap();
         let body = format!(
-            "case $1 in subscribe) exec sleep 60;; get-default-sink) echo DeckyEQ;; --format=json) {list} '{}';; *) echo \"$SEEN $@\" >> '{}';; esac",
+            "{trouble}\ncase $1 in subscribe) exec sleep 60;; get-default-sink) echo DeckyEQ;; --format=json) cat '{}';; *) echo \"$SEEN $@\" >> '{}';; esac",
             dir.join("sinks").display(),
             log.display()
         );
-        let runtime = with_tool(dir, "pactl", &body);
+        let mut runtime = with_tool(dir, "pactl", &body);
+        runtime.handoff = Duration::from_secs_f64(handoff);
         assert!(!runtime.wait_for_change(0.1).await);
         let subscriber = runtime.subscriber.borrow().clone().unwrap();
         let filter = filter();
@@ -698,41 +702,58 @@ mod processes {
         assert_eq!(exited(&filter.child), Some(-15)); // SIGTERM, as the log says it
         assert!(wait_exit(&subscriber.child, 5.0).await);
         runtime.abandon().await; // Decky unloads again for an uninstall.
-        std::fs::read_to_string(&log).unwrap()
+        std::fs::read_to_string(&log).unwrap_or_default()
     }
 
     #[test]
     fn an_unload_ends_the_filter_and_gives_steam_its_output_back() {
         let dir = Scratch::new();
         assert_eq!(
-            local(unloaded(dir.path(), UNITY_VOLUME, "cat")),
+            local(unloaded(dir.path(), UNITY_VOLUME, "", PATIENT)),
             "session set-default-sink alsa_output.speakers\n"
         );
     }
 
     #[test]
-    fn an_unload_gives_the_output_the_volume_heard() {
-        let dir = Scratch::new();
-        assert_eq!(
-            local(unloaded(dir.path(), UNITY_VOLUME / 2, "cat")),
-            "session set-sink-volume alsa_output.speakers 22932\n\
+    fn an_unload_gives_the_output_the_volume_heard_also_when_a_tool_hangs_once() {
+        for trouble in [
+            "",
+            "[ $1 = get-default-sink ] && mkdir $0.hung && exec sleep 60",
+            "[ $1 = --format=json ] && mkdir $0.hung && exec sleep 60",
+            "[ $1 = set-sink-volume ] && mkdir $0.hung && exec sleep 60",
+        ] {
+            let dir = Scratch::new();
+            assert_eq!(
+                local(unloaded(dir.path(), UNITY_VOLUME / 2, trouble, PATIENT)),
+                "session set-sink-volume alsa_output.speakers 22932\n\
              session set-sink-mute alsa_output.speakers 0\n\
              session set-default-sink alsa_output.speakers\n\
              session set-sink-volume DeckyEQ 65536\n\
-             session set-sink-mute DeckyEQ 0\n"
-        );
+             session set-sink-mute DeckyEQ 0\n",
+                "{trouble}"
+            );
+        }
     }
 
     #[test]
-    fn an_unload_does_not_wait_for_a_tool_that_hangs() {
+    fn an_unload_ends_in_time_when_every_call_hangs() {
         let dir = Scratch::new();
+        // The longest way: the first call hangs, the second one answers late, and then all of them hang.
+        let trouble = "[ $1 = subscribe ] || { mkdir $0.first && exec sleep 60; mkdir $0.second && sleep 0.4 || exec sleep 60; }";
         let started = now();
         assert_eq!(
-            local(unloaded(dir.path(), UNITY_VOLUME / 2, "exec sleep 60; :")),
-            "session set-default-sink alsa_output.speakers\n"
+            local(unloaded(
+                dir.path(),
+                UNITY_VOLUME / 2,
+                trouble,
+                HANDOFF_SECONDS
+            )),
+            ""
         );
-        let took = now() - started;
-        assert!(took < 4.0, "Decky kills the plugin after 5 s: {took}");
+        assert!(dir.path().join("pactl.second").exists());
+        // The service may have waited for a change in progress before.
+        let took = HANDOFF_SECONDS + now() - started;
+        assert!(took < 4.0, "main.py waits 4 s: {took}");
     }
 }
 

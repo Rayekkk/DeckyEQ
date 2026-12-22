@@ -266,6 +266,7 @@ pub(super) fn open(prepare: impl FnOnce(&std::path::Path)) -> Session {
     let mut runtime = Runtime::new(&dir.path().join("runtime"), dir.path()).unwrap();
     runtime.supported = true;
     runtime.reason = None;
+    runtime.handoff = std::time::Duration::from_secs(60); // Many sessions at a time are slow.
     runtime.stage_library = dir.path().join("stage.so");
     std::fs::write(&runtime.stage_library, "").unwrap(); // Never loaded.
     // Runs until the test asks for a crash.

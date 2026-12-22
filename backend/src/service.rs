@@ -1088,10 +1088,13 @@ impl Service {
         if self.draft_dirty.get() {
             self.save_draft();
         }
+        // A change or a monitor pass in progress moves the volume itself: cut short it would leave the output louder, and
+        // next to the runtime's own hand-over it would lower the output twice.
+        let _guard = tokio::time::timeout(self.runtime.handoff, self.lock.lock()).await;
+        self.runtime.abandon().await;
         if let Some(monitor) = self.monitor.borrow_mut().take() {
             monitor.abort();
         }
-        self.runtime.abandon().await;
     }
 
     /// Ends everything between transactions, keeping slider edits made meanwhile.

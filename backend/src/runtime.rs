@@ -52,8 +52,9 @@ const START_POLL_SECONDS: f64 = 0.12;
 const TERMINATE_SECONDS: f64 = 3.0;
 /// A listed DeckyEQ sink may be our last filter or a copy Decky is unloading (killed after ~5 s).
 const STALE_SINK_SECONDS: f64 = 6.0;
-/// Each step that hands Steam's output back while the plugin is unloading.
-const HANDOFF_SECONDS: f64 = 1.0;
+/// Each step that hands Steam's output back while the plugin is unloading, and the wait for a change in progress before
+/// them: six at most, and main.py gives the unload 4 s.
+const HANDOFF_SECONDS: f64 = 0.5;
 /// Lets the last neutral write reach the audio before the filter ends.
 const SETTLE_SECONDS: f64 = 0.05;
 /// An edit may start from a readback this recent instead of a new pw-dump.
@@ -462,6 +463,8 @@ pub struct Runtime {
     pub reason: Option<String>,
     /// Set on unload: a start stops waiting for an old DeckyEQ sink to go.
     pub closing: Cell<bool>,
+    /// [`HANDOFF_SECONDS`], but longer in tests that are not about time.
+    pub handoff: Duration,
     log: Rc<RefCell<String>>,
     st: RefCell<State>,
     process: RefCell<Option<Rc<Filter>>>,
@@ -502,6 +505,7 @@ impl Runtime {
             supported,
             reason,
             closing: Cell::new(false),
+            handoff: Duration::from_secs_f64(HANDOFF_SECONDS),
             log: Rc::default(),
             st: RefCell::new(State {
                 verified_at: f64::NEG_INFINITY, // Not 0: the monotonic clock starts near 0 at boot.
@@ -563,8 +567,19 @@ impl Runtime {
     /// The tool's output, bounded; [`NO_ANSWER`] when it fails or does not answer.
     pub async fn run(&self, tool: &str, args: &[String]) -> Result<String, Error> {
         #[cfg(test)]
-        if let Some(fake) = self.fake.borrow().clone() {
-            return fake(tool, args);
+        let fake = self.fake.borrow().clone();
+        #[cfg(test)]
+        if let Some(fake) = fake {
+            let answer = fake(tool, args);
+            // Something else may run before the answer is read, as with a real tool; the list takes the longest.
+            for _ in 0..if args.iter().any(|a| a == "list") {
+                5
+            } else {
+                1
+            } {
+                tokio::task::yield_now().await;
+            }
+            return answer;
         }
         let Some(executable) = self.tool(tool) else {
             return Err(Error::refusal(format!(
@@ -814,8 +829,7 @@ impl Runtime {
     pub async fn abandon(&self) {
         self.closing.set(true);
         // Bounded: Decky kills the plugin about 5 s after it asks it to end.
-        self.hand_back(Duration::from_secs_f64(HANDOFF_SECONDS))
-            .await;
+        self.hand_back(self.handoff).await;
         self.st.borrow_mut().target = None; // Once: Decky unloads again for _uninstall, within the same ~5 s.
         let process = self.process.borrow().clone();
         if let Some(process) = process
@@ -911,7 +925,8 @@ impl Runtime {
 
     /// Keeps Steam's volume the output's alone. Choosing DeckyEQ hands Steam to the output with the
     /// volume that was heard (EQ still applies there), and the filter's own volume stays at 100%. `ending`: the filter
-    /// is about to stop.
+    /// is about to stop. Known limit: the filter's loudest channel counts for all, so a balance set on it is lost and the
+    /// quieter side gets louder.
     pub async fn one_volume(&self, ending: bool) -> Result<(), Error> {
         let (own, output) = {
             let st = self.st.borrow();
@@ -983,7 +998,8 @@ impl Runtime {
     }
 
     /// If Steam's output is the filter itself, which ends: hands it to the filter's own output, not to any fallback, and
-    /// as loud as it was heard. Best effort; `limit` is for each step.
+    /// as loud as it was heard. Best effort; `limit` is for each step. Known limit: when that output was unplugged, the
+    /// one the session picks instead keeps its own volume and mute.
     async fn hand_back(&self, limit: Duration) {
         let target = self.st.borrow().target.clone().filter(|t| !t.is_empty());
         let (Some(target), true) = (target, self.supported) else {
@@ -1002,14 +1018,15 @@ impl Runtime {
             return;
         }
         self.st.borrow_mut().default = SINK_NAME.into();
-        let _ = tokio::time::timeout(limit, async {
-            for _ in 0..2 {
-                if self.scan().await.is_ok() && self.one_volume(true).await.is_ok() {
-                    break;
-                }
+        for _ in 0..2 {
+            let given = tokio::time::timeout(limit, async {
+                self.scan().await?;
+                self.one_volume(true).await
+            });
+            if given.await.is_ok_and(|given| given.is_ok()) {
+                break;
             }
-        })
-        .await;
+        }
         if self.default() == SINK_NAME {
             let _ = pactl(&["set-default-sink", &target]).await;
         }
