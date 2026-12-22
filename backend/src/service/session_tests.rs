@@ -48,7 +48,7 @@ pub(super) struct Audio {
     pub(super) calls: usize,
     pub(super) at: Option<(usize, Trouble)>,
     /// What happens at every call with these arguments, which are kept in `asked`.
-    pub(super) always: Option<(Vec<String>, Trouble)>,
+    pub(super) always: Vec<(Vec<String>, Trouble)>,
     pub(super) asked: Vec<Vec<String>>,
 }
 
@@ -270,7 +270,7 @@ pub(super) fn open(prepare: impl FnOnce(&std::path::Path)) -> Session {
         scans: 0,
         calls: 0,
         at: None,
-        always: None,
+        always: vec![],
         asked: vec![],
     }));
     let runtime = Rc::new(runtime);
@@ -281,7 +281,7 @@ pub(super) fn open(prepare: impl FnOnce(&std::path::Path)) -> Session {
         let call = audio.calls;
         audio.calls += 1;
         audio.asked.push(args.to_vec());
-        let always = audio.always.as_ref().filter(|(asked, _)| asked == args);
+        let always = audio.always.iter().find(|(asked, _)| asked == args);
         let always = always.map(|(_, trouble)| *trouble);
         let trouble = audio.at.filter(|(at, _)| *at == call).map(|(_, t)| t);
         let trouble = trouble.or(always);
@@ -323,7 +323,7 @@ impl Session {
         answer.await.unwrap()
     }
 
-    async fn act(&self, action: &str, payload: Value) -> Value {
+    pub(super) async fn act(&self, action: &str, payload: Value) -> Value {
         let answer = self.ask(action, payload).await;
         assert_eq!(answer["ok"], json!(true), "{action}: {answer}");
         answer

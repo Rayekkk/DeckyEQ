@@ -552,12 +552,12 @@ fn the_volume_heard_moves_to_the_output_once_whatever_fails() {
                         let what = format!("{own} {muted}: {call:?}, {trouble:?}, {passes} times");
                         let s = Session::ready(ON_SPEAKERS).await;
                         chosen(&s, own, muted);
-                        s.audio.borrow_mut().always = Some((call, trouble));
+                        s.audio.borrow_mut().always = vec![(call, trouble)];
                         for _ in 0..passes {
                             s.service.retry_at.set(0.0);
                             s.take(Event).await;
                         }
-                        s.audio.borrow_mut().always = None;
+                        s.audio.borrow_mut().always.clear();
                         s.later().await;
                         // Any other failure ends the filter: Steam then plays to the speakers as they are.
                         let ended = !matches!(trouble, Silence | Late) && s.level(0) == 45864;
@@ -580,14 +580,19 @@ fn the_volume_heard_moves_to_the_output_once_whatever_fails() {
     });
 }
 
+/// The tool does not answer these from now on.
+fn silent<const N: usize>(s: &Session, calls: [&[&str]; N]) {
+    let calls = calls.map(|call| call.iter().map(|&arg| arg.to_owned()).collect());
+    s.audio.borrow_mut().always = calls.map(|call| (call, Trouble::Silence)).into();
+}
+
 /// DeckyEQ chosen at half volume, and a pass that fails right after the speakers got theirs.
 async fn cut_short(s: &Session) {
     chosen(s, UNITY_VOLUME / 2, false);
-    let unmute = ["set-sink-mute", SPEAKER, "0"].map(str::to_owned);
-    s.audio.borrow_mut().always = Some((unmute.to_vec(), Trouble::Silence));
+    silent(s, [&["set-sink-mute", SPEAKER, "0"]]);
     s.service.owed.set(true);
     s.service.watch_once().await.unwrap_err();
-    s.audio.borrow_mut().always = None;
+    s.audio.borrow_mut().always.clear();
     assert_eq!(s.level(0), 22932);
 }
 
@@ -623,15 +628,51 @@ fn a_volume_chosen_after_a_failed_pass_counts() {
         s.later().await;
         assert_eq!(s.level(0), 22932 / 2);
 
-        // Another output gets the volume of DeckyEQ too, when Steam could not be handed to the speakers meanwhile.
-        s.audio.borrow_mut().sinks[0] = speakers;
-        cut_short(&s).await;
-        let speakers = ["set-default-sink", SPEAKER].map(str::to_owned);
-        s.audio.borrow_mut().always = Some((speakers.to_vec(), Trouble::Silence));
+        // So does choosing it again when only Steam could not be handed to the speakers.
+        s.audio.borrow_mut().sinks[0] = speakers.clone();
+        chosen(&s, UNITY_VOLUME / 2, false);
+        silent(&s, [&["set-default-sink", SPEAKER]]);
+        s.service.owed.set(true);
+        s.service.watch_once().await.unwrap_err();
+        s.audio.borrow_mut().always.clear();
+        assert_eq!(s.level(0), 22932);
+        chosen(&s, UNITY_VOLUME / 2, false);
+        s.later().await;
+        assert_eq!(s.level(0), 22932 / 2);
+
+        // The headset fails the same way after the speakers, and Steam stays on DeckyEQ: back on them, they have it.
+        let headset = s.audio.borrow().sinks[1].clone();
         let output = json!({"target": HEADSET, "speakers_only": false});
-        assert_eq!(s.ask("output", output).await["ok"], json!(true));
+        s.audio.borrow_mut().sinks[0] = speakers.clone();
+        cut_short(&s).await;
+        let kept: [&[&str]; 3] = [
+            &["set-default-sink", SPEAKER],
+            &["set-default-sink", HEADSET],
+            &["set-sink-mute", HEADSET, "0"],
+        ];
+        silent(&s, kept);
+        assert_eq!(s.ask("output", output.clone()).await["ok"], json!(false));
         assert_eq!((s.level(0), s.level(1)), (22932, 22932));
-        assert_eq!(s.audio.borrow().default, HEADSET);
+        silent(&s, [kept[1]]);
+        s.later().await;
+        assert_eq!((s.level(0), s.level(1)), (22932, 22932));
+        assert_eq!(s.audio.borrow().default, SPEAKER);
+
+        // Another output gets the volume of DeckyEQ too, also one that is as loud as the speakers were left.
+        for (level, end) in [(45864, 22932), (22932, 11466)] {
+            s.act("output", json!({"target": SPEAKER, "speakers_only": true}))
+                .await;
+            s.audio.borrow_mut().sinks = vec![speakers.clone(), headset.clone()];
+            for channel in ["front-left", "front-right"] {
+                s.audio.borrow_mut().sinks[1]["volume"][channel]["value"] = json!(level);
+            }
+            cut_short(&s).await;
+            silent(&s, [kept[0]]);
+            s.act("output", output.clone()).await;
+            s.audio.borrow_mut().always.clear();
+            assert_eq!((s.level(0), s.level(1)), (22932, end));
+            assert_eq!(s.audio.borrow().default, HEADSET);
+        }
         s.end().await;
     });
 }
