@@ -219,8 +219,9 @@ half-written ZIP behind.
 On the Legion Go 2 the audio routing, live changes, the untouched volume and output, the
 limiter, behaviour after a crash and the CPU use (none while nothing plays) were measured,
 and EQ was checked by ear in Gaming Mode. I tested the rest of the plugin there too, including
-sleep and resume, longer listening and per-game sound with a real game. Headphones and Bluetooth
-have not been checked yet, and other handhelds have not been tested. The
+sleep and resume, longer listening and per-game sound with a real game. USB-C headphones
+took over the sound and gave it back on their own. The 3.5 mm jack and Bluetooth have not been checked yet, and other
+handhelds have not been tested. The
 [validation record](VALIDATION.md) has the details.
 
 | | Needed | Tested on |
