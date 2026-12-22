@@ -64,13 +64,18 @@ Also intended:
 - `main`: a call the panel never sends (a wrong number of arguments, an unknown action, a value missing or of a wrong
   type) gets `Unexpected error. Details are in the Decky log.` without a state and changes nothing. 1.2.0 named
   Python's exception class there, or refused in words of its own (`Unknown DeckyEQ action.`, `Invalid enable
-  setting.`), and took a few: a number as a game's id, no id as the selected preset.
+  setting.`), and took a few: a number as a game's id, no id as the selected preset. The other way round, `null` as the
+  `boost` of an edit or the `id` of a rename, delete or revert, which 1.2.0 refused, is taken as none given; the panel
+  sends neither.
 - `main`: a preset file that is no JSON is refused with the same `Invalid preset JSON: `, but the reason after it is
   serde's (`trailing comma at line 1 column 43`), not Python's. Nesting deeper than 64 levels is refused too, and a
   number too large for a float (`1e999`) is such a reason, where 1.2.0 read it as infinity and refused what it was for.
 - `byhand`: keys DeckyEQ does not know stay in the settings, beside the settings, in a preset and in a game; 1.2.0
-  dropped them at the first change. A number below 0.0001 is written `0.00001` instead of `1e-05`, in the settings and
-  in the filter's controls: the same number.
+  dropped them at the first change. In `outside`, the everyday sound kept while a game's plays, they are still dropped.
+  A number below 0.0001 is written `0.00001` instead of `1e-05`, in the settings and in the filter's controls: the same
+  number.
+- Not in a case: an export of Flat, Clear voices or More bass as they are, or of all presets while there are none,
+  writes a band's `type` before its `frequency`; 1.2.0 wrote it last there and first elsewhere. The values are the same.
 
 Every other answer and file is identical.
 

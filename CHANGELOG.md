@@ -8,6 +8,8 @@ All notable changes to DeckyEQ, newest first.
 
 - **Panel:** the message of an unexpected error no longer names an internal error type, also as the reason EQ paused.
 - **Presets:** importing a file that is not valid JSON names the problem and its line and column in new words.
+- **Presets:** names that differ only in special letters, such as `ß` and `ss` or `ﬁ` and `fi`, count as two names, so
+  the second one gets no number. Saved presets stay as they are.
 
 ### 🐛 Fixed
 
@@ -15,7 +17,8 @@ All notable changes to DeckyEQ, newest first.
   previous sound and settings come back.
 - **Audio:** choosing DeckyEQ in Steam while its own volume is not 100% no longer lowers the output twice, or more, when
   an audio tool fails halfway.
-- **Settings:** what the installed version does not know in the settings file is kept when something changes.
+- **Settings:** entries the installed version does not know are kept when something changes: beside the settings, in a
+  preset and in a game's sound.
 
 ## [2.0.0] - 2026-12-15
 
@@ -45,7 +48,7 @@ All notable changes to DeckyEQ, newest first.
   ("Głośniki" was saved as `G-o-niki.json`, a Japanese or Cyrillic name as `preset.json`). Only characters that
   file systems refuse, such as `/ \ : * ? " < > |`, become `-`. Private-use characters and joiners left without
   the characters they join are dropped, and a long name is cut without splitting an emoji or a letter from its accent.
-- Importing a file with thousands of nested levels says "nested too deeply" instead of an internal error
+- Importing a file with thousands of nested levels is refused with a plain reason instead of an internal error
   about the stack.
 
 **Audio**
