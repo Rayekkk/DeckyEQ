@@ -80,12 +80,14 @@ impl Audio {
     }
 }
 
+type Events = Box<dyn Fn(&str)>;
+
 pub(super) struct Session {
-    dir: Scratch,
+    pub(super) dir: Scratch,
     pub(super) service: Rc<Service>,
     pub(super) audio: Rc<RefCell<Audio>>,
     /// The only audio events there are, once a test asks for them.
-    pub(super) events: RefCell<Option<Box<dyn Fn(&str)>>>,
+    pub(super) events: RefCell<Option<Events>>,
 }
 
 fn sink(name: &str, index: u64, port: &str, volume: i64) -> Value {

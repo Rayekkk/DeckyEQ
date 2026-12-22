@@ -177,8 +177,9 @@ impl Session {
     /// Ready for the last step of `attempt`.
     async fn ready(attempt: Attempt) -> Self {
         let s = open(|_| {});
-        // It never crashes here, so it need not look for the test's sign to.
-        *s.service.runtime.fake_filter.borrow_mut() = Some("exec sleep 600".into());
+        // It never crashes here, so it need not look for the test's sign to; its process ids are kept for the end.
+        let filter = format!("echo $$ >> '{}'; exec sleep 600", s.filters().display());
+        *s.service.runtime.fake_filter.borrow_mut() = Some(filter);
         *s.events.borrow_mut() = Some(Box::new(s.service.runtime.events_for_tests()));
         for step in attempt.0 {
             let answer = s.take(*step).await;
@@ -257,9 +258,22 @@ impl Session {
         (text, self.phase(), default)
     }
 
+    fn filters(&self) -> std::path::PathBuf {
+        self.dir.path().join("filters")
+    }
+
     async fn end(self) {
         self.service.close().await;
         assert!(!self.service.runtime.has_process());
+        // None of them plays on, also none the plugin forgot; one that ended may wait to be reaped.
+        let filters = std::fs::read_to_string(self.filters()).unwrap_or_default();
+        self.until("no filter left", || {
+            filters.lines().all(|pid| {
+                let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"));
+                stat.map_or(true, |s| s.contains(") Z "))
+            })
+        })
+        .await;
     }
 }
 
