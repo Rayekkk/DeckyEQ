@@ -209,6 +209,34 @@ fn the_library_holds_at_most_64_presets() {
 }
 
 #[test]
+fn a_copy_of_the_longest_name_is_no_longer() {
+    let mut state = State::default();
+    for _ in 0..2 {
+        state
+            .create_preset(&"é".repeat(64), EqSettings::flat())
+            .unwrap();
+    }
+    assert_eq!(state.presets[1].name, format!("{} (2)", "é".repeat(60)));
+}
+
+#[test]
+fn a_file_of_version_1_has_no_preamp_above_0() {
+    let mut file = State::default().export(false).unwrap();
+    file["version"] = json!(1);
+    let eq = &mut file["preset"]["eq"];
+    for band in eq["bands"].as_array_mut().unwrap() {
+        band.as_object_mut().unwrap().remove("type");
+    }
+    eq["preamp"] = json!(0);
+    assert_eq!(decode_import(&file.to_string()).unwrap().len(), 1);
+    file["preset"]["eq"]["preamp"] = json!(1);
+    refused(
+        decode_import(&file.to_string()),
+        "Preamp must be a number between -36 and 0.",
+    );
+}
+
+#[test]
 fn the_state_round_trips_through_validation() {
     let state = State::default();
     let portable = state.portable();

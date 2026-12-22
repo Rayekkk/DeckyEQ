@@ -103,6 +103,9 @@ fn stale_revisions_and_bad_requests_are_refused() {
         assert_eq!((s.data(), s.revision.get()), (before, 0));
         let game = s.set_game("12x".into(), "").await.unwrap();
         assert_eq!(game, json!({"ok": false, "error": "Invalid game."}));
+        let unseen = "\u{200b}\u{200d}\u{2060}";
+        let game = s.set_game("730".into(), unseen).await.unwrap();
+        assert_eq!(game["state"]["game"]["name"], json!("App 730"));
         let none = play(s, "").await;
         assert_eq!(none["ok"], json!(true));
         assert_eq!(none["state"]["game"], Value::Null);
