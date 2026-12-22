@@ -194,7 +194,10 @@ fn slow_card(
     let (go, wait) = std::sync::mpsc::channel();
     let (started, starts) = tokio::sync::mpsc::unbounded_channel();
     let wait = std::sync::Mutex::new(wait);
-    service.store.borrow_mut().slow = Some(std::sync::Arc::new(move || {
+    service.store.borrow_mut().card = Some(std::sync::Arc::new(move |written| {
+        if written {
+            return;
+        }
         let _ = started.send(());
         let _ = wait
             .lock()
@@ -231,7 +234,7 @@ fn a_slow_card_holds_up_neither_the_panel_nor_the_monitor() {
         assert_eq!(change.await.unwrap()["ok"], json!(true));
     });
     assert!(!service.draft_dirty.get());
-    service.store.borrow_mut().slow = None;
+    service.store.borrow_mut().card = None;
     assert_eq!(on_disk(dir.path()), data(&service));
 }
 
@@ -265,7 +268,7 @@ fn an_unload_during_a_slow_write_still_saves_the_change() {
         });
         starts.recv().await.unwrap();
         // The loader's stop does not wait for the thread that hangs on the first write.
-        service.store.borrow_mut().slow = None;
+        service.store.borrow_mut().card = None;
         service.runtime.fake.borrow_mut().take();
         service.abandon().await;
         let saved = on_disk(dir.path());
@@ -439,8 +442,8 @@ fn a_saved_change_takes_the_slider_edits_before_it_along_in_one_write() {
     let service = service(dir.path());
     let writes = std::sync::Arc::new(AtomicUsize::new(0));
     let count = writes.clone();
-    service.store.borrow_mut().slow = Some(std::sync::Arc::new(move || {
-        count.fetch_add(1, Ordering::Relaxed);
+    service.store.borrow_mut().card = Some(std::sync::Arc::new(move |written| {
+        count.fetch_add(usize::from(written), Ordering::Relaxed);
     }));
     block_on(async {
         act(&service, "edit", json!({"eq": bass(2.0)})).await;

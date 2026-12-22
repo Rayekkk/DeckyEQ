@@ -11,16 +11,18 @@ use crate::graph::{
 use crate::runtime::UNITY_VOLUME;
 use crate::tests::{Scratch, bass, full, read_eq};
 
-const SPEAKER: &str = "alsa_output.speaker";
+pub(super) const SPEAKER: &str = "alsa_output.speaker";
 /// An error nobody expects.
 const BUG: &str = "Bug";
-const HEADSET: &str = "bluez_output.headset";
+/// In no answer, whatever fails.
+pub(super) const PRIVATE: &str = "/home/deck/private";
+pub(super) const HEADSET: &str = "bluez_output.headset";
 
 /// What the fake tools read and change.
-struct Audio {
-    sinks: Vec<Value>,
-    default: String,
-    controls: Controls,
+pub(super) struct Audio {
+    pub(super) sinks: Vec<Value>,
+    pub(super) default: String,
+    pub(super) controls: Controls,
     /// Calls that change something, in order.
     writes: Vec<Vec<String>>,
     /// pactl fails to set a volume.
@@ -32,7 +34,7 @@ struct Audio {
     /// No tool answers.
     dead: bool,
     /// PipeWire restarted: the filter's node is gone until the next start.
-    gone: bool,
+    pub(super) gone: bool,
     /// WirePlumber never links the filter.
     unlinked: bool,
     refuses: Refuses,
@@ -42,6 +44,23 @@ struct Audio {
     starting: Option<fn(&mut Audio)>,
     /// How often the outputs were listed.
     scans: usize,
+    /// How often a tool was called, and what happens at which call.
+    pub(super) calls: usize,
+    pub(super) at: Option<(usize, Trouble)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Trouble {
+    /// The tool does not answer.
+    Silence,
+    /// It answers what cannot be used.
+    Nonsense,
+    /// A bug right before the call or right after it.
+    PanicBefore,
+    PanicAfter,
+    /// The speakers are unplugged, or headphones are plugged in.
+    Unplugged,
+    Headphones,
 }
 
 /// What becomes of a written control.
@@ -55,16 +74,18 @@ enum Refuses {
 }
 
 impl Audio {
-    fn sink(&mut self, name: &str) -> &mut Value {
+    pub(super) fn sink(&mut self, name: &str) -> &mut Value {
         let sinks = self.sinks.iter_mut().chain([&mut self.own]);
         sinks.into_iter().find(|s| s["name"] == name).unwrap()
     }
 }
 
-struct Session {
+pub(super) struct Session {
     dir: Scratch,
-    service: Rc<Service>,
-    audio: Rc<RefCell<Audio>>,
+    pub(super) service: Rc<Service>,
+    pub(super) audio: Rc<RefCell<Audio>>,
+    /// The only audio events there are, once a test asks for them.
+    pub(super) events: RefCell<Option<Box<dyn Fn(&str)>>>,
 }
 
 fn sink(name: &str, index: u64, port: &str, volume: i64) -> Value {
@@ -190,6 +211,25 @@ fn session<F: std::future::Future<Output = ()>>(
     prepare: impl FnOnce(&std::path::Path),
     test: impl FnOnce(Session) -> F,
 ) {
+    let session = open(prepare);
+    local(async {
+        let runtime = session.service.runtime.clone();
+        test(session).await;
+        runtime.stop(true).await.unwrap();
+    });
+}
+
+pub(super) fn local(test: impl std::future::Future<Output = ()>) {
+    tokio::task::LocalSet::new().block_on(
+        &tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap(),
+        test,
+    );
+}
+
+pub(super) fn open(prepare: impl FnOnce(&std::path::Path)) -> Session {
     let dir = Scratch::new();
     std::fs::create_dir_all(dir.path().join("settings")).unwrap();
     prepare(dir.path());
@@ -221,12 +261,28 @@ fn session<F: std::future::Future<Output = ()>>(
         broken: None,
         starting: None,
         scans: 0,
+        calls: 0,
+        at: None,
     }));
     let runtime = Rc::new(runtime);
     let (weak, shared) = (Rc::downgrade(&runtime), audio.clone());
     *runtime.fake.borrow_mut() = Some(Rc::new(move |tool: &str, args: &[String]| {
         let runtime = weak.upgrade().expect("in use");
-        answer(&mut shared.borrow_mut(), &runtime, tool, args)
+        let mut audio = shared.borrow_mut();
+        let call = audio.calls;
+        audio.calls += 1;
+        let trouble = audio.at.filter(|(at, _)| *at == call).map(|(_, t)| t);
+        match trouble {
+            Some(Trouble::Silence) => return Err(no_answer("no answer")),
+            Some(Trouble::Nonsense) => return Ok("nonsense".into()),
+            Some(Trouble::PanicBefore) => panic!("{PRIVATE}"),
+            Some(Trouble::Unplugged) => audio.sinks.retain(|s| s["name"] != SPEAKER),
+            Some(Trouble::Headphones) => audio.sink(SPEAKER)["active_port"] = json!("headphones"),
+            Some(Trouble::PanicAfter) | None => {}
+        }
+        let answer = answer(&mut audio, &runtime, tool, args);
+        assert!(trouble != Some(Trouble::PanicAfter), "{PRIVATE}");
+        answer
     }));
     let service = Service::new(
         Store::new(&dir.path().join("settings")).unwrap(),
@@ -235,26 +291,16 @@ fn session<F: std::future::Future<Output = ()>>(
         "0.0.0".into(),
     )
     .unwrap();
-    tokio::task::LocalSet::new().block_on(
-        &tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap(),
-        async {
-            let runtime = service.runtime.clone();
-            test(Session {
-                dir,
-                service,
-                audio,
-            })
-            .await;
-            runtime.stop(true).await.unwrap();
-        },
-    );
+    Session {
+        dir,
+        service,
+        audio,
+        events: RefCell::new(None),
+    }
 }
 
 impl Session {
-    async fn ask(&self, action: &str, payload: Value) -> Value {
+    pub(super) async fn ask(&self, action: &str, payload: Value) -> Value {
         let revision = self.service.revision.get();
         let payload = serde_json::from_value(payload).unwrap();
         let answer = self.service.perform(action.into(), payload, revision);
@@ -273,22 +319,22 @@ impl Session {
         answer["error"].as_str().unwrap().to_owned()
     }
 
-    fn saved(&self) -> Value {
+    pub(super) fn saved(&self) -> Value {
         let mut store = Store::new(&self.dir.path().join("settings")).unwrap();
         full(&store.load().unwrap())
     }
 
-    fn data(&self) -> Value {
+    pub(super) fn data(&self) -> Value {
         full(&self.service.data())
     }
 
-    async fn play(&self, appid: &str) -> Value {
+    pub(super) async fn play(&self, appid: &str) -> Value {
         let answer = self.service.set_game(appid.into(), "Game").await;
         answer.unwrap()
     }
 
     /// Waits until `done`, at most ten seconds.
-    async fn until(&self, what: &str, done: impl Fn() -> bool) {
+    pub(super) async fn until(&self, what: &str, done: impl Fn() -> bool) {
         for _ in 0..200 {
             if done() {
                 return;
@@ -334,7 +380,7 @@ impl Session {
         std::fs::remove_file(crash).unwrap();
     }
 
-    fn phase(&self) -> Phase {
+    pub(super) fn phase(&self) -> Phase {
         self.service.phase.get()
     }
 
@@ -342,7 +388,7 @@ impl Session {
         self.audio.borrow_mut().sinks[0]["active_port"] = json!(port);
     }
 
-    fn plays(&self, eq: &Value) -> bool {
+    pub(super) fn plays(&self, eq: &Value) -> bool {
         let boost = self.data()["boost"].as_f64().unwrap();
         self.service.runtime.running()
             && same_controls(

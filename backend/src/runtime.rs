@@ -470,10 +470,18 @@ pub struct Runtime {
     pub fake_filter: RefCell<Option<String>>,
 }
 
+/// The tests give their own tools: they never reach the audio of the machine they run on.
+fn installed(tool: &str) -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    dk::process::which(tool)
+}
+
 impl Runtime {
     pub fn new(directory: &Path, plugin_dir: &Path) -> Result<Self, Error> {
         let directory = safe_directory(directory)?;
-        let tools: Vec<_> = TOOLS.iter().map(|t| (*t, dk::process::which(t))).collect();
+        let tools: Vec<_> = TOOLS.iter().map(|t| (*t, installed(t))).collect();
         let supported = cfg!(target_os = "linux")
             && !dk::fs::is_root()
             && tools.iter().all(|(_, p)| p.is_some());
@@ -1087,7 +1095,8 @@ impl Runtime {
         })
     }
 
-    /// Starts the filter in front of target; nothing else in the audio session changes. [`OUTPUT_GONE`]: the target went away (or left its speaker port) meanwhile, so nothing runs.
+    /// Starts the filter in front of target; nothing else in the audio session changes. [`OUTPUT_GONE`]: the target
+    /// went away (or left its speaker port) meanwhile, so nothing runs.
     pub async fn start(
         &self,
         eq: &EqSettings,
@@ -1440,6 +1449,7 @@ impl Runtime {
     /// Ends the filter; WirePlumber then links its streams straight to the output. mute ends it at once,
     /// silenced by one write instead of the neutral ramp (the speaker EQ must not reach headphones).
     pub async fn stop(&self, mute: bool) -> Result<(), Error> {
+        let _ended = Ended(self);
         if mute && self.running() {
             // The stage glides the level ~10 ms, so muting does not click. Best effort.
             let id = self.st.borrow().node.as_ref().and_then(node_id);
@@ -1476,14 +1486,6 @@ impl Runtime {
                 wait_exit(&process.child, TERMINATE_SECONDS).await;
             }
         }
-        if let Some(process) = process {
-            process.reader.abort();
-        }
-        *self.process.borrow_mut() = None;
-        let mut st = self.st.borrow_mut();
-        st.node = None;
-        st.last_controls = None;
-        st.target = None;
         Ok(())
     }
 
@@ -1512,6 +1514,22 @@ impl Drop for Forget<'_> {
             st.last_controls = None;
             st.verified_at = f64::NEG_INFINITY;
         }
+    }
+}
+
+/// Forgets the filter at the end of a stop, and kills it when a bug cut the stop short: it could be muted by then.
+struct Ended<'a>(&'a Runtime);
+
+impl Drop for Ended<'_> {
+    fn drop(&mut self) {
+        if let Some(process) = self.0.process.take() {
+            if exited(&process.child).is_none() {
+                signal(process.pid, true, true);
+            }
+            process.reader.abort();
+        }
+        let mut st = self.0.st.borrow_mut();
+        (st.node, st.last_controls, st.target) = (None, None, None);
     }
 }
 

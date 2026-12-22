@@ -137,9 +137,9 @@ pub struct Store {
     backup: PathBuf,
     /// Shown in the panel until the next save.
     pub warning: Option<String>,
-    /// Runs at the start of every save, on its thread: a slow card for the tests.
+    /// Runs before (false) and after (true) every write, on its thread: a slow, full or failing card for the tests.
     #[cfg(test)]
-    pub slow: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+    pub card: Option<std::sync::Arc<dyn Fn(bool) + Send + Sync>>,
 }
 
 impl Store {
@@ -159,7 +159,7 @@ impl Store {
             backup,
             warning: None,
             #[cfg(test)]
-            slow: None,
+            card: None,
         })
     }
 
@@ -195,11 +195,12 @@ impl Store {
 
     pub fn save(&self, state: &State) -> Result<(), Error> {
         #[cfg(test)]
-        if let Some(slow) = &self.slow {
-            slow();
-        }
+        self.card.iter().for_each(|card| card(false));
         // The file, then its last-good copy; a failed write never changes live state. No path in the message.
-        dk::fs::write_json(&self.path, &state.portable(), &settings_options(&check))
+        let written = dk::fs::write_json(&self.path, &state.portable(), &settings_options(&check));
+        #[cfg(test)]
+        self.card.iter().for_each(|card| card(true));
+        written
             .map(|_| ())
             .map_err(|_| Error::refusal("Settings could not be saved. Check free space."))
     }
@@ -363,6 +364,33 @@ fn put_new(path: &Path, data: &[u8]) -> std::io::Result<std::fs::File> {
 mod tests {
     use super::*;
     use crate::model::{Band, EqSettings, FilterKind, Game, Sound};
+
+    /// In a process of its own, whose files cannot grow past a block.
+    #[cfg(unix)]
+    #[test]
+    fn an_export_that_does_not_fit_leaves_no_file() {
+        const SMALL: &str = "DECKYEQ_TEST_SMALL_DISK";
+        if std::env::var_os(SMALL).is_none() {
+            let run = std::process::Command::new("sh")
+                .args(["-c", "trap '' XFSZ; ulimit -f 1; exec \"$0\" \"$@\""])
+                .arg(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "storage::tests::an_export_that_does_not_fit_leaves_no_file",
+                ])
+                .env(SMALL, "1")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&run.stdout);
+            assert!(run.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        let dir = crate::tests::Scratch::new();
+        let write = |size: usize| create_new(&dir.path().join("p.json"), &vec![b'x'; size]);
+        assert!(write(4096).is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        write(100).unwrap();
+    }
 
     #[test]
     fn the_filter_config_is_replaced_and_stays_private() {

@@ -10,7 +10,11 @@
 //! A transaction runs as its own task, so a call the loader drops never stops it halfway.
 
 use std::cell::{Cell, RefCell};
+use std::future::poll_fn;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::pin;
 use std::rc::Rc;
+use std::task::Poll;
 
 use dk::Error;
 use dk::plugin::{error, info, warn};
@@ -132,16 +136,15 @@ struct RunningGame {
     name: String,
 }
 
-/// `future` in its own task, so its panic is an error; it is aborted with the caller, as an inline await would end.
-async fn caught<T: 'static>(
-    future: impl std::future::Future<Output = T> + 'static,
-) -> Result<T, Error> {
-    let mut task = tokio::task::JoinSet::new();
-    task.spawn_local(future);
-    task.join_next()
-        .await
-        .expect("a task was spawned")
-        .map_err(|_| dk::panicked())
+/// `future`, whose panic (a bug) is an unexpected error: it is over then, with its locks and borrows released, so the
+/// caller undoes its work as after any other failure.
+async fn caught<T>(future: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+    let mut future = pin!(future);
+    poll_fn(move |cx| {
+        let poll = AssertUnwindSafe(|| future.as_mut().poll(cx));
+        catch_unwind(poll).unwrap_or_else(|_| Poll::Ready(Err(dk::panicked())))
+    })
+    .await
 }
 
 pub struct Service {
@@ -248,18 +251,25 @@ impl Service {
             let _ = self.write(updated).await; // The next save writes it; the sound is right either way.
         }
         if self.runtime.supported {
-            let result = async {
+            let result = caught(async {
                 self.recover().await;
                 self.sync(&self.data(), 0.0).await?;
                 if !self.data.borrow().enabled {
                     self.runtime.scan().await?; // The idle monitor rescans only on audio events.
                 }
-                Ok::<(), Error>(())
-            }
+                Ok(())
+            })
             .await;
             match result {
                 Err(e) if is(&e, NO_ANSWER) => self.owe(), // e.g. at boot: the monitor retries
-                Err(e) => self.failed(&e), // never leave the plugin without a monitor
+                Err(e) => {
+                    // never leave the plugin without a monitor, nor a bug's half-started filter
+                    if !e.is_refusal() {
+                        error!("Starting the audio failed: {e}");
+                        self.stop().await;
+                    }
+                    self.failed(&e);
+                }
                 Ok(()) => {}
             }
         } else {
@@ -287,6 +297,11 @@ impl Service {
                 None => info!("Audio {}", seen.0),
             }
         }
+    }
+
+    /// After a failure: without the filter, playback continues directly, and nothing half-applied stays.
+    async fn stop(&self) {
+        let _ = caught(self.runtime.stop(false)).await;
     }
 
     fn failed(&self, e: &Error) {
@@ -342,11 +357,8 @@ impl Service {
 
     async fn watch(self: Rc<Self>) {
         while !self.closed.get() {
-            // A panic in a pass (a bug) is an unexpected error, not the end of monitoring.
-            let this = self.clone();
-            let result = caught(async move { this.watch_once().await })
-                .await
-                .and_then(|r| r);
+            // Also of a panic (a bug): not the end of monitoring.
+            let result = caught(self.watch_once()).await;
             if let Err(e) = result {
                 // Unexpected tool output must pause audio, never end monitoring.
                 if !e.is_refusal() {
@@ -373,8 +385,7 @@ impl Service {
                 self.owed.set(false); // The backoff decides when to look again.
                 {
                     let _guard = self.lock.lock().await;
-                    let runtime = self.runtime.clone();
-                    let _ = caught(async move { runtime.stop(false).await }).await; // Without the filter, playback continues directly.
+                    self.stop().await;
                     self.failed(&e);
                 }
                 sleep(ERROR_PAUSE_SECONDS).await;
@@ -677,7 +688,7 @@ impl Service {
         let this = self.clone();
         let result = tokio::task::spawn_local(async move {
             let _change = this.changes.lock().await;
-            let result = this.act(action, scope, revision).await;
+            let result = caught(this.act(action, scope, revision)).await;
             (result, this.snapshot())
         });
         let (result, state) = result.await.map_err(|_| dk::panicked())?;
@@ -748,7 +759,7 @@ impl Service {
 
     async fn reconnect(self: &Rc<Self>) -> Result<(), Error> {
         let _guard = self.lock.lock().await;
-        let Err(e) = self.sync(&self.data(), 0.0).await else {
+        let Err(e) = caught(self.sync(&self.data(), 0.0)).await else {
             return Ok(());
         };
         if is(&e, NO_ANSWER) {
@@ -758,7 +769,7 @@ impl Service {
         if !e.is_refusal() {
             error!("Reconnecting EQ failed: {e}");
         }
-        let _ = self.runtime.stop(false).await; // Like the monitor: no half-applied filter stays.
+        self.stop().await;
         self.failed(&e);
         Err(Error::refusal(shown(&e)))
     }
@@ -784,6 +795,7 @@ impl Service {
             && (now() < self.retry_at.get()
                 || !self.runtime.running()
                     && (self.owed.get() || matches!(phase, Phase::Bypassed | Phase::Waiting)));
+        let unsaved = self.draft_dirty.get();
         let applied = async {
             if tone
                 && !routing
@@ -802,15 +814,9 @@ impl Service {
                 // Already the settings for the monitor, which may look at the outputs during the write, and for an
                 // unload, which then writes them itself.
                 *self.data.borrow_mut() = updated.clone();
-                let unsaved = self.draft_dirty.replace(true);
+                self.draft_dirty.set(true);
                 guard = None;
-                let written = self.write(updated.clone()).await;
-                guard = Some(self.lock.lock().await);
-                if let Err(e) = written {
-                    *self.data.borrow_mut() = old.clone();
-                    self.draft_dirty.set(unsaved);
-                    return Err(e);
-                }
+                self.write(updated.clone()).await?;
                 let mut store = self.store.borrow_mut();
                 if store
                     .warning
@@ -820,9 +826,18 @@ impl Service {
                     store.warning = None;
                 }
             }
-            Ok::<(), Error>(())
+            Ok(())
         };
-        if let Err(e) = applied.await {
+        if let Err(e) = caught(applied).await {
+            let _guard = match guard {
+                Some(guard) => guard,
+                None => self.lock.lock().await,
+            };
+            *self.data.borrow_mut() = old.clone();
+            self.draft_dirty.set(unsaved);
+            if backup && !e.is_refusal() {
+                self.save_soon(); // A bug may have struck after the file was written: it gets the old settings back.
+            }
             if !e.is_refusal() {
                 error!("Applying the change failed: {e}");
             }
@@ -830,7 +845,7 @@ impl Service {
                 self.owe(); // A rollback would only time out again under the lock: the monitor does it.
                 Ok(())
             } else if routing || tone {
-                self.sync(&old, 0.0).await
+                caught(self.sync(&old, 0.0)).await
             } else {
                 Ok(())
             };
@@ -841,8 +856,7 @@ impl Service {
                     if !r.is_refusal() {
                         error!("Restoring the previous sound failed: {r}");
                     }
-                    let runtime = self.runtime.clone();
-                    let _ = caught(async move { runtime.stop(false).await }).await; // Without the filter, playback continues directly.
+                    self.stop().await;
                     self.failed(&Error::refusal(format!(
                         "{} Rollback: {}",
                         shown(&e),
@@ -856,18 +870,25 @@ impl Service {
         *self.data.borrow_mut() = updated;
         self.revision.set(self.revision.get() + 1);
         self.cancel_draft();
-        self.draft_dirty.set(!backup);
+        self.draft_dirty.set(false);
         if !backup {
-            let this = self.clone();
-            *self.draft_task.borrow_mut() = Some(tokio::task::spawn_local(async move {
-                sleep(DRAFT_SAVE_SECONDS).await;
-                let _change = this.changes.lock().await;
-                this.draft_task.borrow_mut().take(); // never aborts itself: only forgets the handle
-                let saved = this.write(this.data()).await;
-                this.draft_saved(saved);
-            }));
+            self.save_soon();
         }
         Ok(())
+    }
+
+    /// Saves the settings DRAFT_SAVE_SECONDS from now, unless something else saves them first.
+    fn save_soon(self: &Rc<Self>) {
+        self.cancel_draft();
+        self.draft_dirty.set(true);
+        let this = self.clone();
+        *self.draft_task.borrow_mut() = Some(tokio::task::spawn_local(async move {
+            sleep(DRAFT_SAVE_SECONDS).await;
+            let _change = this.changes.lock().await;
+            this.draft_task.borrow_mut().take(); // never aborts itself: only forgets the handle
+            let saved = this.write(this.data()).await;
+            this.draft_saved(saved);
+        }));
     }
 
     fn cancel_draft(&self) {
@@ -884,8 +905,9 @@ impl Service {
 
     /// Saves the slider edits at once, for an unload.
     fn save_draft(&self) {
-        // Bound first: an `if let` scrutinee's borrow lasts through its block, and the block borrows mutably.
-        let saved = self.store.borrow().save(&self.data());
+        let store = self.store.borrow().clone();
+        let save = AssertUnwindSafe(|| store.save(&self.data()));
+        let saved = catch_unwind(save).unwrap_or_else(|_| Err(dk::panicked())); // the filter still has to end
         self.draft_saved(saved);
     }
 
@@ -1092,7 +1114,7 @@ impl Service {
             monitor.abort();
             let _ = monitor.await;
         }
-        let _ = self.runtime.stop(false).await;
+        self.stop().await;
         self.runtime.close_events().await;
     }
 }
@@ -1118,5 +1140,7 @@ fn confirmed(state: &State, id: Option<String>) -> Result<(), Error> {
 mod tests;
 
 // The filter is a real process there, ended with signals.
+#[cfg(all(test, unix))]
+mod attempts;
 #[cfg(all(test, unix))]
 mod session_tests;
