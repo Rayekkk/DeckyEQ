@@ -7,8 +7,8 @@ use crate::graph::{
     Controls, LEGACY_SINK_NAME, LEVEL, MUTED, PLAYBACK_NAME, control_payload, controls, get,
     neutral, read_controls, same_controls,
 };
-use crate::py::Scratch;
 use crate::runtime::UNITY_VOLUME;
+use crate::tests::Scratch;
 
 const SPEAKER: &str = "alsa_output.speaker";
 const HEADSET: &str = "bluez_output.headset";

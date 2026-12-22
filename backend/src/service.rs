@@ -20,9 +20,10 @@ use tokio::task::JoinHandle;
 use crate::graph::{SINK_NAME, headroom_json};
 use crate::model::{
     self, FACTORY_IDS, MAX_GAMES, MAX_PRESETS, create_preset, decode_import, eq_error,
-    export_document, flat_eq, game_name, is_appid, is_eq, presets, selected_preset, switch_scope,
-    validate_eq, validate_state,
+    export_document, flat_eq, is_appid, is_eq, presets, selected_preset, switch_scope, validate_eq,
+    validate_state,
 };
+use crate::names::{game_name, name};
 use crate::py;
 use crate::runtime::{Runtime, now, private, sleep};
 use crate::storage::{PresetFiles, Store};
@@ -992,7 +993,7 @@ impl Service {
             }
             "rename" => {
                 confirmed(state, payload)?;
-                let title = model::name(field("name"), false)?;
+                let title = name(field("name"), false)?;
                 let index = user_preset(state, "Built-in presets cannot be renamed.")?;
                 let id = state["presets"][index]["id"].clone();
                 let folded = py::casefold(&title);

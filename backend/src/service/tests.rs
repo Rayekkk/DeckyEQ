@@ -3,7 +3,7 @@
 //
 // Ported from DeckyEQ 1.x tests/test_contract.py; tests/diff replays the actions against 1.2.0.
 use super::*;
-use crate::py::Scratch;
+use crate::tests::Scratch;
 
 fn block_on<F: std::future::Future>(future: F) -> F::Output {
     let runtime = tokio::runtime::Builder::new_current_thread()

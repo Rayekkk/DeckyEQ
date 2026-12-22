@@ -318,48 +318,6 @@ fn switch_scope_to_a_game(state: &mut Value) {
 }
 
 #[test]
-fn names_that_disguise_or_hide_are_refused_when_new_and_kept_when_saved() {
-    for bad in ["", "  ", "a\nb", "a\u{202e}b", "a\u{200b}b", "\u{3164}"] {
-        assert!(name(Some(&json!(bad)), false).is_err(), "{bad:?}");
-    }
-    assert!(name(Some(&json!("x".repeat(name_length() + 1))), false).is_err());
-    assert_eq!(
-        name(Some(&json!(" Głośniki 🎧 ")), false).unwrap(),
-        "Głośniki 🎧"
-    );
-    for saved in ["a\u{202e}b", "a\u{7f}b"] {
-        assert_eq!(name(Some(&json!(saved)), true).unwrap(), saved);
-    }
-    assert!(name(Some(&json!("a\nb")), true).is_err());
-    // A game's title comes from Steam: cleaned, not refused.
-    assert_eq!(
-        game_name(Some(&json!("Ha\u{202e}des")), false).unwrap(),
-        "Hades"
-    );
-}
-
-#[test]
-fn a_joiner_is_kept_only_between_two_drawn_characters() {
-    let family = "👨\u{200d}👩\u{200d}👧";
-    assert_eq!(name(Some(&json!(family)), false).unwrap(), family);
-    for bad in ["a\u{200d}", "\u{200d}a", "a \u{200d}b", "a\u{200d} b"] {
-        assert!(name(Some(&json!(bad)), false).is_err(), "{bad:?}");
-    }
-}
-
-#[test]
-fn a_game_title_has_at_most_128_characters_and_no_control_ones() {
-    let longest = "ż".repeat(128);
-    for stored in [false, true] {
-        let title = |text: &str| game_name(Some(&json!(text)), stored);
-        assert_eq!(title(&longest).unwrap(), longest);
-        for bad in [&format!("{longest}ż"), "a\nb", "a\u{7f}b"] {
-            assert_eq_error(title(bad), "Invalid game name.");
-        }
-    }
-}
-
-#[test]
 fn a_shelf_q_is_capped_where_it_would_resonate() {
     let mut eq = flat_eq();
     for (band, kind) in [(0, "lowshelf"), (1, "peaking")] {
@@ -581,18 +539,6 @@ proptest! {
         presets.insert(at.index(presets.len() + 1), junk);
         let file = json!({"format": "deckyeq-bank", "version": 2, "presets": presets});
         prop_assert!(is_eq(&decode_import(&file.to_string()).unwrap_err()));
-    }
-
-    #[test]
-    fn a_new_name_is_kept_or_refused(text in any::<String>()) {
-        match name(Some(&json!(text)), false) {
-            Ok(kept) => {
-                prop_assert_eq!(&kept, py::strip(&text));
-                prop_assert!((1..=name_length()).contains(&kept.chars().count()));
-                prop_assert!(!kept.chars().any(char::is_control));
-            }
-            Err(e) => prop_assert!(is_eq(&e)),
-        }
     }
 
     #[test]

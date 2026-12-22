@@ -12,6 +12,7 @@ use dk::fs::{Content, Json, Status, WriteOptions};
 use serde_json::Value;
 
 use crate::model::{MAX_IMPORT_BYTES, eq_error, initial_state, portable_state, validate_state};
+use crate::names::slug;
 use crate::py;
 
 /// 64 presets and 200 game sounds stay under 1 MiB.
@@ -349,108 +350,6 @@ fn suffix(path: &Path) -> String {
     }
 }
 
-/// A file name from a preset name: letters, digits, emoji and other safe characters kept; each run of spaces and
-/// characters unsafe in file names (Linux, FAT, NTFS: / \ : * ? " < > |, control and format characters) becomes one
-/// `-`; private-use and unassigned characters dropped; no leading dot or `-`; cut to 60 characters between two
-/// characters as drawn (never inside an emoji or a letter with its marks), else "preset". 1.2.0 kept only A-Z, a-z,
-/// 0-9, _ and -. 60 characters are at most 240 bytes, so the longest name ("-1000.json" added) stays under the
-/// 255-byte limit. Not normalised to NFC: Steam's keyboard already writes NFC, and Linux keeps the bytes as given.
-fn slug(title: &str) -> String {
-    // ZWJ joins emoji (👨‍👩‍👧); other format characters (bidi overrides) could disguise the name.
-    let unsafe_char = |c: char| {
-        "/\\:*?\"<>|".contains(c) || py::is_space(c) || (py::control_or_format(c) && c != ZWJ)
-    };
-    let mut out: Vec<char> = vec![];
-    let mut run = false;
-    for c in title.chars() {
-        if !unsafe_char(c) {
-            if c == ZWJ || !py::hides(c) {
-                out.push(c);
-                run = false;
-            }
-        } else if !run {
-            out.push('-');
-            run = true;
-        }
-    }
-    // a joiner or mark left without the characters it joins would draw as nothing (`/‍/` gave `‍.json`)
-    loop {
-        let start = out
-            .iter()
-            .position(|c| !['-', '.'].contains(c))
-            .unwrap_or(out.len());
-        out.drain(..start);
-        while out.last() == Some(&'-') {
-            out.pop();
-        }
-        let kept = attached(&out);
-        if kept.len() == out.len() {
-            break;
-        }
-        out = kept;
-    }
-    let end = cut(&out, 60);
-    let slug: String = out[..end].iter().collect();
-    let slug = slug.trim_end_matches('-');
-    if slug.is_empty() {
-        "preset".into()
-    } else {
-        slug.into()
-    }
-}
-
-const ZWJ: char = '\u{200d}';
-
-/// A character drawn on its own: not our `-`, a joiner or a mark.
-fn base(c: char) -> bool {
-    c != '-' && c != ZWJ && !py::mark(c)
-}
-
-/// The characters with each mark (variation selectors too) kept only after the character it belongs to, and each
-/// ZWJ only between two such characters.
-fn attached(chars: &[char]) -> Vec<char> {
-    let mut out: Vec<char> = vec![];
-    for (i, &c) in chars.iter().enumerate() {
-        let after = out.last().is_some_and(|&p| base(p) || py::mark(p));
-        let keep = match c {
-            ZWJ => after && chars.get(i + 1).is_some_and(|&n| base(n)),
-            c if py::mark(c) => after,
-            _ => true,
-        };
-        if keep {
-            out.push(c);
-        }
-    }
-    out
-}
-
-/// The longest cut of at most n characters that does not split a character as drawn: a letter with its marks, an
-/// emoji with its variation selector, skin tone or ZWJ sequence, or a flag's pair of regional indicators.
-/// shortcut: Hangul jamo sequences and emoji tag sequences are not kept together, when names in those need it.
-fn cut(chars: &[char], n: usize) -> usize {
-    let regional = |c: char| ('\u{1f1e6}'..='\u{1f1ff}').contains(&c);
-    let joins = |c: char| c == ZWJ || py::mark(c) || ('\u{1f3fb}'..='\u{1f3ff}').contains(&c);
-    let boundary = |k: usize| {
-        let (a, b) = (chars[k - 1], chars[k]);
-        if joins(b) || a == ZWJ {
-            return false;
-        }
-        if regional(a) && regional(b) {
-            let run = chars[..k]
-                .iter()
-                .rev()
-                .take_while(|&&c| regional(c))
-                .count();
-            return run % 2 == 0;
-        }
-        true
-    };
-    if chars.len() <= n {
-        return chars.len();
-    }
-    (1..=n).rev().find(|&k| boundary(k)).unwrap_or(0)
-}
-
 /// O_EXCL and O_NOFOLLOW, 0600: an export never replaces a file; written and synced, removed when that fails.
 fn create_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let synced = put_new(path, data)?.sync_all();
@@ -484,7 +383,7 @@ mod tests {
 
     #[test]
     fn the_filter_config_is_replaced_and_stays_private() {
-        let dir = crate::py::Scratch::new();
+        let dir = crate::tests::Scratch::new();
         let path = dir.path().join("runtime").join("deckyeq.conf");
         for n in [1, 2] {
             scratch_json(&path, &serde_json::json!({"n": n})).unwrap();
@@ -508,7 +407,7 @@ mod tests {
 
     #[test]
     fn folders_made_by_many_at_once_are_no_error_but_a_missing_one_is() {
-        let dir = crate::py::Scratch::new();
+        let dir = crate::tests::Scratch::new();
         for round in 0..50 {
             let folder = dir.path().join(format!("{round}/a/b/c"));
             let together = std::sync::Barrier::new(8);
@@ -529,7 +428,7 @@ mod tests {
     #[test]
     fn a_private_file_becomes_private_and_is_never_written_through_a_link() {
         use std::os::unix::fs::{PermissionsExt, symlink};
-        let dir = crate::py::Scratch::new();
+        let dir = crate::tests::Scratch::new();
         let (path, link) = (dir.path().join("file"), dir.path().join("link"));
         std::fs::write(&path, "old").unwrap();
         std::fs::set_permissions(&path, PermissionsExt::from_mode(0o644)).unwrap();
@@ -548,7 +447,7 @@ mod tests {
 
     #[test]
     fn broken_settings_come_back_from_the_last_good_copy_or_are_left_alone() {
-        let dir = crate::py::Scratch::new();
+        let dir = crate::tests::Scratch::new();
         let mut state = initial_state();
         state["working"]["bass"] = serde_json::json!(3.0);
         settings(dir.path()).save(&state).unwrap();
@@ -580,7 +479,7 @@ mod tests {
 
     #[test]
     fn settings_that_cannot_be_read_come_from_the_last_good_copy_and_stay() {
-        let dir = crate::py::Scratch::new();
+        let dir = crate::tests::Scratch::new();
         let mut state = initial_state();
         state["working"]["bass"] = serde_json::json!(3.0);
         let mut store = settings(dir.path());
@@ -596,7 +495,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn linked_settings_are_neither_read_nor_written() {
-        let dir = crate::py::Scratch::new();
+        let dir = crate::tests::Scratch::new();
         let mut store = settings(dir.path());
         store.save(&initial_state()).unwrap();
         std::fs::remove_file(&store.backup).unwrap();
@@ -613,7 +512,7 @@ mod tests {
 
     #[test]
     fn the_largest_library_is_still_readable() {
-        let dir = crate::py::Scratch::new();
+        let dir = crate::tests::Scratch::new();
         let mut state = initial_state();
         let mut eq = crate::model::flat_eq();
         for band in eq["bands"].as_array_mut().unwrap() {
@@ -636,7 +535,7 @@ mod tests {
     fn preset_files_stay_inside_the_home_folder() {
         use serde_json::json;
         use std::os::unix::fs::{PermissionsExt, symlink};
-        let dir = crate::py::Scratch::new();
+        let dir = crate::tests::Scratch::new();
         let root = dk::fs::realpath(dir.path());
         std::fs::create_dir_all(root.join("home/sub")).unwrap();
         std::fs::create_dir(root.join("other")).unwrap();
@@ -722,118 +621,6 @@ mod tests {
             e.unwrap_err().message(),
             "Cannot save there. Choose another folder."
         );
-    }
-
-    #[test]
-    fn slugs_keep_unicode() {
-        let cases = [
-            ("Głośniki", "Głośniki"),
-            ("Bässe & Höhen", "Bässe-&-Höhen"),
-            ("ヘッドホン 低音", "ヘッドホン-低音"),
-            ("Наушники", "Наушники"),
-            ("Warm 🎧", "Warm-🎧"),
-            ("👨\u{200d}👩\u{200d}👧", "👨\u{200d}👩\u{200d}👧"),
-            ("Mix v1.2 (ÉQ) – 日本", "Mix-v1.2-(ÉQ)-–-日本"),
-            ("My  preset: Ünïcode!", "My-preset-Ünïcode!"),
-            ("a/b\\c:d*e?f\"g<h>i|j", "a-b-c-d-e-f-g-h-i-j"),
-            (
-                "tab\tnew\nline\0nul\u{7f}\u{202e}rtl",
-                "tab-new-line-nul-rtl",
-            ),
-            ("a - b", "a---b"),
-            ("snake_case-x", "snake_case-x"),
-            ("..hidden", "hidden"),
-            (" .-. x", "x"),
-            ("***", "preset"),
-            ("..", "preset"),
-            ("\u{3000}", "preset"),
-            ("", "preset"),
-        ];
-        for (title, expected) in cases {
-            assert_eq!(slug(title), expected, "{title:?}");
-        }
-        // Cut by characters, never inside one, and without a trailing `-`.
-        assert_eq!(slug(&"ł".repeat(70)), "ł".repeat(60));
-        assert_eq!(slug(&format!("{} b", "a".repeat(59))), "a".repeat(59));
-        for long in [
-            "😀".repeat(80),
-            "日本".repeat(50),
-            format!("x{}", "🏳\u{fe0f}\u{200d}🌈".repeat(30)),
-        ] {
-            let name = format!("{}-1000.json", slug(&long));
-            assert!(slug(&long).chars().count() <= 60);
-            assert!(name.len() <= 255, "{} bytes", name.len());
-        }
-    }
-
-    #[test]
-    fn slugs_are_cut_between_characters_as_drawn() {
-        let rainbow = "🏳\u{fe0f}\u{200d}🌈";
-        let poland = "🇵🇱";
-        let cases = [
-            // ZWJ sequences: 1 + 15 * 4 = 61 characters, cut after the 14th flag, not before its ZWJ or selector
-            (
-                format!("x{}", rainbow.repeat(15)),
-                format!("x{}", rainbow.repeat(14)),
-            ),
-            (
-                format!("xy{}", rainbow.repeat(15)),
-                format!("xy{}", rainbow.repeat(14)),
-            ),
-            // regional indicator pairs: never half a flag
-            (poland.repeat(31), poland.repeat(30)),
-            (
-                format!("x{}", poland.repeat(30)),
-                format!("x{}", poland.repeat(29)),
-            ),
-            // a single indicator in the title is a character like any other
-            (
-                format!("{}🇵xy", "a".repeat(59)),
-                format!("{}🇵", "a".repeat(59)),
-            ),
-            // a letter with its combining mark, an emoji with its skin tone
-            ("e\u{301}".repeat(31), "e\u{301}".repeat(30)),
-            (
-                format!("x{}", "e\u{301}".repeat(30)),
-                format!("x{}", "e\u{301}".repeat(29)),
-            ),
-            (
-                format!("x{}", "👍🏽".repeat(30)),
-                format!("x{}", "👍🏽".repeat(29)),
-            ),
-            // a spacing mark (Devanagari) stays with its letter
-            (
-                format!("x{}", "का".repeat(30)),
-                format!("x{}", "का".repeat(29)),
-            ),
-        ];
-        for (title, expected) in cases {
-            assert_eq!(slug(&title), expected, "{title:?}");
-        }
-    }
-
-    #[test]
-    fn slugs_never_start_or_end_with_an_invisible_character() {
-        let cases = [
-            ("/\u{200d}/", "preset"),
-            (".\u{200d}.x", "x"),
-            ("-\u{200d}-.\u{301}x", "x"),
-            ("a\u{200d}", "a"),
-            ("\u{200d}a", "a"),
-            ("a\u{200d} b", "a-b"),
-            ("a\u{200d}\u{200d}b", "a\u{200d}b"),
-            ("/\u{fe0f}x", "x"),
-            ("\u{fe0f}\u{34f}", "preset"),
-            ("❤\u{fe0f}", "❤\u{fe0f}"),
-            ("👨\u{200d}👩\u{200d}👧", "👨\u{200d}👩\u{200d}👧"),
-            // private-use and unassigned code points go
-            ("a\u{e000}b\u{378}c", "abc"),
-            ("\u{f0000}", "preset"),
-            ("a\u{e000} b", "a-b"),
-        ];
-        for (title, expected) in cases {
-            assert_eq!(slug(title), expected, "{title:?}");
-        }
     }
 
     #[test]

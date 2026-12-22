@@ -6,7 +6,7 @@
 use proptest::prelude::*;
 
 use super::*;
-use crate::py::Scratch;
+use crate::tests::Scratch;
 use crate::tests::{any_json, generated};
 
 fn runtime(dir: &Path) -> Runtime {
@@ -73,7 +73,7 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
 
 #[test]
 fn a_boost_lowers_the_level_before_the_filters_change() {
-    let dir = py::Scratch::new();
+    let dir = Scratch::new();
     let runtime = runtime(dir.path());
     let (node, writes) = fake_node(&runtime, &neutral());
     let mut eq = flat_eq();
@@ -92,7 +92,7 @@ fn a_boost_lowers_the_level_before_the_filters_change() {
 
 #[test]
 fn a_cut_raises_the_level_only_after_the_filters_are_confirmed() {
-    let dir = py::Scratch::new();
+    let dir = Scratch::new();
     let runtime = runtime(dir.path());
     let mut eq = flat_eq();
     eq["bass"] = json!(9);
@@ -106,7 +106,7 @@ fn a_cut_raises_the_level_only_after_the_filters_are_confirmed() {
 
 #[test]
 fn a_readback_that_disagrees_fails_without_raising_the_level() {
-    let dir = py::Scratch::new();
+    let dir = Scratch::new();
     let runtime = runtime(dir.path());
     let mut eq = flat_eq();
     eq["bass"] = json!(9);
@@ -130,7 +130,7 @@ fn a_readback_that_disagrees_fails_without_raising_the_level() {
 
 #[test]
 fn a_readback_from_another_node_confirms_nothing() {
-    let dir = py::Scratch::new();
+    let dir = Scratch::new();
     let runtime = runtime(dir.path());
     let (node, _) = fake_node(&runtime, &neutral());
     let fake = runtime.fake.borrow().clone().unwrap();
@@ -148,7 +148,7 @@ fn a_readback_from_another_node_confirms_nothing() {
 
 #[test]
 fn only_our_filter_in_front_of_its_own_output_counts_as_linked() {
-    let dir = py::Scratch::new();
+    let dir = Scratch::new();
     let runtime = runtime(dir.path());
     runtime.st.borrow_mut().target = Some("alsa_output.speakers".into());
     let linked = |from: &str, owner: &str, to: &str| {

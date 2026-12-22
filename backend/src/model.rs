@@ -10,6 +10,7 @@ use std::sync::LazyLock;
 use dk::Error;
 use serde_json::{Map, Value, json};
 
+use crate::names::{game_name, name};
 use crate::py;
 use crate::pyjson;
 
@@ -29,8 +30,6 @@ pub const FACTORY_IDS: [&str; 5] = [
     "legion-go-2",
 ];
 pub const MAX_GAMES: usize = 200;
-const BLANKS: [char; 5] = ['\u{115f}', '\u{1160}', '\u{3164}', '\u{ffa0}', '\u{2800}'];
-const ZWJ: char = '\u{200d}';
 
 /// The plugin's own error (`EQError`, a `ValueError`); its text is written for users.
 pub fn eq_error(message: impl Into<String>) -> Error {
@@ -138,45 +137,6 @@ pub fn frequency(value: Option<&Value>, legacy: bool) -> Result<f64, Error> {
         return Ok(high.value);
     }
     Ok(hz)
-}
-
-/// `disguising(value, i)`: a control, invisible/bidi formatting, private-use, unassigned or line-break character at
-/// `chars[i]`, which can disguise a name as another or break the layout; a ZWJ between two drawn characters is fine.
-fn disguising(chars: &[char], i: usize) -> bool {
-    let drawn = |j: Option<usize>| {
-        j.and_then(|j| chars.get(j))
-            .is_some_and(|&c| !py::is_space(c) && !py::control_or_format(c))
-    };
-    py::hides(chars[i]) && !(chars[i] == ZWJ && drawn(i.checked_sub(1)) && drawn(Some(i + 1)))
-}
-
-/// `name(value, stored)`: a preset name. New names also refuse disguising characters and names that draw as nothing;
-/// names already saved keep loading.
-pub fn name(value: Option<&Value>, stored: bool) -> Result<String, Error> {
-    let refuse = || {
-        eq_error(format!(
-            "Preset names must contain 1–{} printable characters.",
-            name_length()
-        ))
-    };
-    let Some(Value::String(text)) = value else {
-        return Err(refuse());
-    };
-    let chars: Vec<char> = text.chars().collect();
-    let length = py::strip(text).chars().count();
-    if !(1..=name_length()).contains(&length)
-        || chars
-            .iter()
-            .any(|&c| (c as u32) < 32 || (c as u32 == 127 && !stored))
-        || !stored
-            && ((0..chars.len()).any(|i| disguising(&chars, i))
-                || chars
-                    .iter()
-                    .all(|&c| py::is_space(c) || BLANKS.contains(&c) || py::blank_mark(c)))
-    {
-        return Err(refuse());
-    }
-    Ok(py::strip(text).to_owned())
 }
 
 fn band(frequency: f64, gain: f64, q: f64, kind: &str, flat_order: bool) -> Value {
@@ -371,34 +331,6 @@ fn is_preset_id(text: &str) -> bool {
 pub fn initial_state() -> Value {
     json!({"version": SCHEMA_VERSION, "enabled": false, "target": "", "speakers_only": true, "boost": 0.0,
            "selected": "flat", "working": flat_eq(), "presets": [], "scope": "", "games": {}, "outside": null})
-}
-
-fn forbidden(c: char) -> bool {
-    (c as u32) < 32 || c as u32 == 127
-}
-
-/// `game_name(value, stored)`: Steam's title, cleaned like a preset name rather than refused; saved names keep loading.
-pub fn game_name(value: Option<&Value>, stored: bool) -> Result<String, Error> {
-    let invalid = || eq_error("Invalid game name.");
-    let Some(Value::String(text)) = value else {
-        return Err(invalid());
-    };
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() > 128 || chars.iter().any(|&c| forbidden(c)) {
-        return Err(invalid());
-    }
-    let cleaned: String = match stored {
-        true => text.clone(),
-        false => (0..chars.len())
-            .filter(|&i| !disguising(&chars, i))
-            .map(|i| chars[i])
-            .collect(),
-    };
-    let stripped = py::strip(&cleaned);
-    if stripped.is_empty() {
-        return Err(invalid());
-    }
-    Ok(stripped.to_owned())
 }
 
 /// `validate_state(value)`: the settings in the current format, or the first problem in Python's order.
