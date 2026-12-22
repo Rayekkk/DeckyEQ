@@ -1,5 +1,5 @@
 # DeckyEQ's backend, built for every processor plugin.json lists by DeckyKit-RS's build/build-backend.sh. The shared
-# code (dk, with the runtime as dk::plugin) comes from one DeckyKit-RS tag, the same in package.json and the workflows.
+# code (dk, with the runtime as dk::plugin) comes from one DeckyKit-RS version, the same in package.json and the workflows.
 [workspace]
 resolver = "3"
 
@@ -17,7 +17,7 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
-deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.4.0", version = "=0.4.0", features = ["update"] }
+deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", branch = "next", version = "=0.5.0", features = ["update"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", default-features = false, features = ["rt", "sync", "time", "process", "io-util", "macros"] }
 
@@ -26,7 +26,7 @@ nix = { version = "0.30", default-features = false, features = ["fs", "process",
 
 [dev-dependencies]
 # dk::fs::fault
-deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.4.0", version = "=0.4.0", features = ["testing"] }
+deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", branch = "next", version = "=0.5.0", features = ["testing"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]

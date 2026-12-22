@@ -188,11 +188,10 @@ pub fn repr(value: &Value) -> String {
         Value::Null => "None".into(),
         Value::Bool(true) => "True".into(),
         Value::Bool(false) => "False".into(),
-        Value::Number(n) if n.is_f64() => dk::json::float_repr(n.as_f64().unwrap_or_default()),
         Value::Number(n) => n.to_string(),
         Value::String(s) => match crate::pyjson::non_finite(s) {
             Some(text) => text.to_owned(),
-            None => dk::json::py_repr(s),
+            None => format!("'{s}'"),
         },
         Value::Array(items) => format!(
             "[{}]",
@@ -201,7 +200,7 @@ pub fn repr(value: &Value) -> String {
         Value::Object(map) => format!(
             "{{{}}}",
             map.iter()
-                .map(|(k, v)| format!("{}: {}", dk::json::py_repr(k), repr(v)))
+                .map(|(k, v)| format!("'{k}': {}", repr(v)))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
