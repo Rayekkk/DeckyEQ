@@ -10,11 +10,7 @@
 //! A transaction runs as its own task, so a call the loader drops never stops it halfway.
 
 use std::cell::{Cell, RefCell};
-use std::future::poll_fn;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::pin::pin;
 use std::rc::Rc;
-use std::task::Poll;
 
 use dk::Error;
 use dk::plugin::{error, info, warn};
@@ -136,17 +132,6 @@ struct RunningGame {
     name: String,
 }
 
-/// `future`, whose panic (a bug) is an unexpected error: it is over then, with its locks and borrows released, so the
-/// caller undoes its work as after any other failure.
-async fn caught<T>(future: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
-    let mut future = pin!(future);
-    poll_fn(move |cx| {
-        let poll = AssertUnwindSafe(|| future.as_mut().poll(cx));
-        catch_unwind(poll).unwrap_or_else(|_| Poll::Ready(Err(dk::panicked())))
-    })
-    .await
-}
-
 pub struct Service {
     store: RefCell<Store>,
     pub runtime: Rc<Runtime>,
@@ -251,7 +236,7 @@ impl Service {
             let _ = self.write(updated).await; // The next save writes it; the sound is right either way.
         }
         if self.runtime.supported {
-            let result = caught(async {
+            let result = dk::caught_async(async {
                 self.recover().await;
                 self.sync(&self.data(), 0.0).await?;
                 if !self.data.borrow().enabled {
@@ -301,7 +286,7 @@ impl Service {
 
     /// After a failure: without the filter, playback continues directly, and nothing half-applied stays.
     async fn stop(&self) {
-        let _ = caught(self.runtime.stop(false)).await;
+        let _ = dk::caught_async(self.runtime.stop(false)).await;
     }
 
     fn failed(&self, e: &Error) {
@@ -358,7 +343,7 @@ impl Service {
     async fn watch(self: Rc<Self>) {
         while !self.closed.get() {
             // Also of a panic (a bug): not the end of monitoring.
-            let result = caught(self.watch_once()).await;
+            let result = dk::caught_async(self.watch_once()).await;
             if let Err(e) = result {
                 // Unexpected tool output must pause audio, never end monitoring.
                 if !e.is_refusal() {
@@ -688,7 +673,7 @@ impl Service {
         let this = self.clone();
         let result = tokio::task::spawn_local(async move {
             let _change = this.changes.lock().await;
-            let result = caught(this.act(action, scope, revision)).await;
+            let result = dk::caught_async(this.act(action, scope, revision)).await;
             (result, this.snapshot())
         });
         let (result, state) = result.await.map_err(|_| dk::panicked())?;
@@ -759,7 +744,7 @@ impl Service {
 
     async fn reconnect(self: &Rc<Self>) -> Result<(), Error> {
         let _guard = self.lock.lock().await;
-        let Err(e) = caught(self.sync(&self.data(), 0.0)).await else {
+        let Err(e) = dk::caught_async(self.sync(&self.data(), 0.0)).await else {
             return Ok(());
         };
         if is(&e, NO_ANSWER) {
@@ -828,7 +813,7 @@ impl Service {
             }
             Ok(())
         };
-        if let Err(e) = caught(applied).await {
+        if let Err(e) = dk::caught_async(applied).await {
             let _guard = match guard {
                 Some(guard) => guard,
                 None => self.lock.lock().await,
@@ -845,7 +830,7 @@ impl Service {
                 self.owe(); // A rollback would only time out again under the lock: the monitor does it.
                 Ok(())
             } else if routing || tone {
-                caught(self.sync(&old, 0.0)).await
+                dk::caught_async(self.sync(&old, 0.0)).await
             } else {
                 Ok(())
             };
@@ -906,8 +891,7 @@ impl Service {
     /// Saves the slider edits at once, for an unload.
     fn save_draft(&self) {
         let store = self.store.borrow().clone();
-        let save = AssertUnwindSafe(|| store.save(&self.data()));
-        let saved = catch_unwind(save).unwrap_or_else(|_| Err(dk::panicked())); // the filter still has to end
+        let saved = dk::caught(|| store.save(&self.data())); // the filter still has to end
         self.draft_saved(saved);
     }
 
