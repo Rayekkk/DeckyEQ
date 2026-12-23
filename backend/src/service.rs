@@ -27,7 +27,7 @@ use crate::model::{
 };
 use crate::names::{game_name, name};
 use crate::runtime::{Output, Runtime, now, private, sleep, tail};
-use crate::storage::{PresetFiles, Store};
+use crate::storage::{PresetFiles, RECOVERED, Store};
 
 /// Monitor heartbeat: re-reads the filter's controls; edits always read back.
 const VERIFY_SECONDS: f64 = 15.0;
@@ -748,6 +748,9 @@ impl Service {
                 let mut updated = self.data();
                 let note = self.change(&mut updated, action).await?;
                 self.commit(updated, backup).await?;
+                // The user has seen the notice about recovered settings.
+                let warning = &mut self.store.borrow_mut().warning;
+                warning.take_if(|w| w == RECOVERED);
                 ("message", json!(note))
             }
         };

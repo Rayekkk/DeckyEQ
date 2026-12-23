@@ -866,6 +866,11 @@ fn the_backup_of_1_1_is_used_once_when_the_settings_are_broken() {
             assert!(warning.contains("Recovered"), "{warning}");
             let old = s.dir.path().join("settings/settings.last-good.json");
             assert!(!old.exists());
+            // The notice stays through a game switch and ends with the first change in the panel.
+            s.play("730").await;
+            assert_eq!(s.service.store.borrow().warning, Some(warning));
+            let answer = s.act("edit", json!({"eq": bass(1.0)})).await;
+            assert_eq!(answer["state"]["warning"], Value::Null);
         },
     );
 }

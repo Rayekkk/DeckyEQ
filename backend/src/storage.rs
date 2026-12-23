@@ -19,7 +19,7 @@ pub const MAX_SETTINGS_BYTES: usize = 4 * 1024 * 1024;
 const LEGACY_BACKUP: &str = "settings.last-good.json";
 /// Linux's "Not a directory".
 const ENOTDIR: i32 = 20;
-const RECOVERED: &str = "Recovered the last good settings. Check your most recent edits.";
+pub const RECOVERED: &str = "Recovered the last good settings. Check your most recent edits.";
 
 /// Absolute, `.` and `..` resolved by name.
 fn abspath(path: &Path) -> PathBuf {
@@ -135,7 +135,7 @@ fn check(value: &Value) -> Result<(), String> {
 pub struct Store {
     pub path: PathBuf,
     backup: PathBuf,
-    /// Shown in the panel until the next save.
+    /// Shown in the panel until the next change made there, or until the edits it is about are saved.
     pub warning: Option<String>,
     /// Runs before (false) and after (true) every write, on its thread: a slow, full or failing card for the tests.
     #[cfg(test)]
