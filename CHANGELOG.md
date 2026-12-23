@@ -14,6 +14,10 @@ All notable changes to DeckyEQ, newest first.
 **Panel**
 - The message of an unexpected error no longer names an internal error type, also as the reason EQ paused.
 
+**Output**
+- With **Speakers only** off, its description says what that does: EQ stays on whatever is plugged into the chosen
+  output, and other headphones or HDMI are chosen above it.
+
 **Presets**
 - **Legion Go 2** sets **Volume boost** to 9 dB only while it is chosen: another preset brings your own boost back,
   unless you moved it meanwhile, and a message says so each time. In a game's own sound it no longer changes the

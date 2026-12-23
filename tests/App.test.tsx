@@ -1092,6 +1092,9 @@ it("keeps the Output page short: one line for Speakers only, and details that do
   await setup();
   open("Output");
   expect(screen.getByText("No EQ on headphones, HDMI or Bluetooth.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("switch", { name: "Speakers only" }));  // Off, it says what is left to do.
+  await screen.findByText("EQ stays on whatever is plugged into the output above. For other headphones or HDMI, choose them there.");
+  expect(screen.queryByText("No EQ on headphones, HDMI or Bluetooth.")).toBeNull();
   fireEvent.click(button("Show details"));
   expect(screen.getByText("Volume")).toBeTruthy();
   expect(screen.getByText("Steam's volume, volume buttons and output choice work as usual.")).toBeTruthy();

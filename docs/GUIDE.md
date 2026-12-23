@@ -137,7 +137,8 @@ Exports carry presets only, never game sounds.
 
 **Apply EQ to** chooses the output that gets EQ, normally the speakers. **Speakers only** (on
 by default) leaves EQ off when that output plays through headphones, HDMI or Bluetooth.
-Turn it off to use EQ on a headset as well.
+Turn it off to keep EQ on whatever is plugged into that output. A Bluetooth or USB headset or HDMI is
+an output of its own: choose it in **Apply EQ to** as well.
 
 <a href="screenshots/output.png"><img src="screenshots/output.png" alt="Output page with Apply EQ to and Speakers only" width="360"></a>
 
@@ -464,8 +465,7 @@ Nyquist has no effect.
 
 **Speakers only** is enabled initially. It checks the actual selected
 output's active port; a missing/unknown port is bypassed rather than guessed.
-Turn it off if you deliberately want to EQ a selected headset, USB device or
-HDMI output. The monitor listens to PulseAudio events (`pactl subscribe`, run with
+Turn it off, and select the headset, USB device or HDMI output, if you deliberately want EQ there. The monitor listens to PulseAudio events (`pactl subscribe`, run with
 `LC_ALL=C.UTF-8`): a card change (headphones plugged in) and the first change of the selected
 output are handled at once, further changes in a burst about 0.1 seconds after the last one
 (a held volume key),

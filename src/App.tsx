@@ -168,7 +168,8 @@ function OutputPage({ page }: { page: Page }) {
         rgOptions={[...audio.outputs.map(output => ({ data: output.name, label: outputLabel(output, audio.outputs) })), ...disconnected]}
         onChange={option => run("output", { target: option.data, speakers_only: state.speakers_only }, "output")} /></PanelSectionRow>
       <PanelSectionRow><ToggleField key={page.resets.speakers} label="Speakers only" checked={state.speakers_only} disabled={locked}
-        description="No EQ on headphones, HDMI or Bluetooth."
+        description={state.speakers_only ? "No EQ on headphones, HDMI or Bluetooth."
+          : "EQ stays on whatever is plugged into the output above. For other headphones or HDMI, choose them there."}
         onChange={speakers_only => run("output", { target: state.target, speakers_only }, "speakers")} /></PanelSectionRow>
       {detailsRows(details, () => setDetails(!details), [
         ["Steam output", steam],
