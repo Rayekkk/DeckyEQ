@@ -116,8 +116,8 @@ the [preset notes](GO_S_PRESET.md) list its exact settings. If it sounds squashe
 
 - **Import presets…**: adds presets from a DeckyEQ JSON file (up to 256 KiB) in your home folder or
   on a microSD card or USB drive.
-  It never overwrites a preset or changes what plays. EasyEffects and Equalizer APO files need
-  converting first.
+  It never overwrites a preset or changes what plays. Files from EasyEffects and Equalizer APO are
+  not supported; set their values by hand.
 - **Export this sound**: the sound playing now, including unsaved edits.
 - **Export your presets**: all the presets you saved.
 - **Export this sound to…**: the sound playing now, into a folder you choose, also on a microSD card
@@ -161,8 +161,6 @@ after you confirm, so Decky's **Store** tab lists Rayek's plugins and offers the
 the official store stay installed, but get no update offers while it is selected; switch back in
 **Decky Settings → General → Store channel → Default**.
 
-<a href="screenshots/about.png"><img src="screenshots/about.png" alt="About page with update check, version, author and licence" width="360"></a>
-
 ## Troubleshooting
 
 | What you see | What to do |
@@ -177,7 +175,7 @@ the official store stay installed, but get no update offers while it is selected
 | Steam lists **DeckyEQ** as an output | Normal while EQ is on. Choosing it switches Steam back to the output EQ applies to, at the same volume. |
 | **Own sound for** is missing | It appears only while a game runs. |
 | My edits are not in the exported presets | **Export your presets** contains saved presets. Save first, or use **Export this sound**. |
-| A file from another equalizer is refused | Import accepts DeckyEQ JSON files only; convert EasyEffects or Equalizer APO files first. |
+| A file from another equalizer is refused | Import accepts DeckyEQ JSON files only. Set the values from an EasyEffects or Equalizer APO file by hand, then save them as a preset. |
 | Update check or download failed | Read the error and retry; GitHub may limit requests for a while. |
 
 **Reporting a problem:** include the plugin version, SteamOS version, console, what the status
@@ -194,6 +192,10 @@ in each version.
 DeckyEQ installs nothing without your confirmation. It asks GitHub for a new release when Decky starts,
 then once a day, and shows a green banner and Decky's update badge when there is one. If the repository
 has no release yet, About says **No public release yet**.
+
+**Check automatically** in About turns these checks off; **Check for updates** still works. **Hide update banner**
+removes only the green banner: updates stay in About and in Decky's plugin list. When a newer version is found,
+**What's new in &lt;version&gt;** opens its list of changes.
 
 **Update channel** says which versions are offered: **Stable**, the default, only full releases; **Beta** also test
 versions such as `2.1.0-pre.1` before their full release. Back on **Stable** you keep the installed version until a
@@ -229,8 +231,8 @@ sleep and resume, longer listening and per-game sound with a real game.
 
 I listened to version 2.0.0 with music in a game. On the speakers it was as loud with a flat EQ as without EQ, there
 was no jump in volume when I turned the sound down and EQ off, and a muted output stayed muted. USB-C headphones took
-over the sound and gave it back on their own; EQ waited in **Standby** while they played. In a measurement the sound
-before and after a flat EQ was identical, sample for sample.
+over the sound and gave it back on their own; EQ waited in **Standby** while they played. A flat EQ keeps the
+level and the balance of the sound; only the phase of the lowest notes turns.
 
 The last checks before the release, on SteamOS 3.9.10, were made without listening: the speakers were muted whenever
 something played. The sound levels, the switch to another output and an output that disappears were **simulated**: the
@@ -442,7 +444,9 @@ are serialized. While audio plays, every change is read back from PipeWire befor
 it is confirmed; a failed or interrupted write makes the next change read the
 filter afresh, so a rollback really restores the previous sound. Slider edits
 are kept in memory at once and saved to disk about one second after the last
-change (any other action saves immediately; unloading saves too).
+change, and so is a switch to or from a game's own sound (any other action saves
+immediately; unloading saves too). A save that fails, for example on a full disk, is
+tried again about every 15 seconds.
 
 When nothing plays, the filter suspends together with its output and uses no CPU.
 A suspended filter keeps reporting its previous controls but stores new ones and

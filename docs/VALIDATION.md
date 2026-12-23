@@ -374,7 +374,7 @@ I tested the plugin on my Legion Go 2, including sleep and resume, longer listen
 and per-game sound with a real game. On 2026-12-22 I listened to
 version 2.0.0 with music in Ori and the Will of the Wisps: the same loudness with a flat EQ on and off,
 no louder moment when the volume was lowered and EQ turned off right after, and a muted output stayed
-muted. The sound before and after a flat EQ was identical, sample for sample. USB-C headphones took
+muted. USB-C headphones took
 over the sound and gave it back on their own, with EQ in Standby while they played. The 3.5 mm jack,
 Bluetooth and HDMI (step 8) remain to be checked. The full list, to repeat for a release:
 

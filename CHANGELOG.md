@@ -12,11 +12,10 @@ All notable changes to DeckyEQ, newest first.
 ### 🔧 Changed
 
 **Panel**
-- The message of an unexpected error no longer names an internal error type, also as the reason EQ paused.
+- Messages about unexpected errors are simpler; the details are in Decky's log.
 
 **Per-game sound**
-- Turning **Own sound** off keeps the game's sound for when you turn it on again. Only **Forget** in **Presets** deletes
-  it. Going back to 1.2.0 would turn it on again.
+- Turning **Own sound** off keeps the game's sound for next time; only **Forget** in **Presets** deletes it.
 - A game's edited sound is titled **Kept for this game** instead of **Unsaved changes**, and **Save** says that it
   changes the preset for everything that uses it.
 
@@ -25,16 +24,11 @@ All notable changes to DeckyEQ, newest first.
   output, and other headphones or HDMI are chosen above it.
 
 **Presets**
-- **Legion Go 2** sets **Volume boost** to 9 dB only while it is chosen: another preset brings your own boost back,
-  unless you moved it meanwhile, and a message says so each time. In a game's own sound it no longer changes the
-  boost, which every game shares, and its description says so.
-- **Save** also reaches the games and the everyday sound that use the preset without changes of their own. Before,
-  they kept the old version and showed as edited, and saving there undid the newer change.
+- **Legion Go 2** sets **Volume boost** to 9 dB only while it is chosen, then your own boost comes back; in a game's
+  own sound it leaves the boost alone.
+- **Save** also reaches the games and the everyday sound that use the preset without changes of their own.
 - **Export your presets** without any saved preset says so instead of writing a file with only Flat in it.
 - Presets can be imported from and exported to a microSD card or USB drive, not only the home folder.
-- Importing a file that is not valid JSON names the problem and its line and column in new words.
-- Names that differ only in special letters, such as `ß` and `ss` or `ﬁ` and `fi`, count as two names, so the second
-  one gets no number. Saved presets stay as they are.
 
 **Plugin**
 - The license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
@@ -52,29 +46,25 @@ All notable changes to DeckyEQ, newest first.
   covering Steam's whole screen with an error.
 
 **Presets**
-- An exported preset's file name keeps the letters of its name in any language and its emoji
-  ("Głośniki" was saved as `G-o-niki.json`, a Japanese or Cyrillic name as `preset.json`). Only characters that
-  file systems refuse, such as `/ \ : * ? " < > |`, become `-`. Private-use characters and joiners left without
-  the characters they join are dropped, and a long name is cut without splitting an emoji or a letter from its accent.
-- Importing a file with thousands of nested levels is refused with a plain reason instead of an internal error
-  about the stack.
+- An exported preset's file name keeps letters of any language and emoji ("Głośniki" was saved as `G-o-niki.json`).
+- Importing a damaged or unusual file gives a plain reason instead of an internal error.
+
+**Per-game sound**
+- On a full disk, a game's own sound still starts with the game and ends when it closes.
 
 **Settings**
+- Changes a full disk kept from being saved are saved once there is space again.
+- The notice about recovered settings goes away with your next change instead of staying until Decky restarts.
 - Entries the installed version does not know are kept when something changes: beside the settings, in a preset and in
   a game's sound.
 
 **Audio**
 - When Steam plays to DeckyEQ itself, turning EQ off, changing its output, plugging in headphones or reloading the
   plugin no longer makes the sound louder or unmutes it: the output takes over DeckyEQ's volume.
-- Choosing DeckyEQ in Steam while its own volume is not 100% no longer lowers the output twice, or more, when an audio
-  tool fails halfway.
-- Choosing DeckyEQ as Steam's output while its own volume is muted and above 100% no longer lets a moment of
-  sound through.
-- On a slow microSD card, saving settings no longer delays the reaction to plugging in headphones, nor the
-  panel.
+- Choosing **DeckyEQ** as Steam's output no longer lowers the sound twice or lets a moment of sound through when it is
+  muted.
+- On a slow microSD card, saving settings no longer delays the reaction to plugging in headphones, nor the panel.
 - Decky's log no longer gets the names of headphones, nor the address of Bluetooth ones.
-- A malformed answer from the audio tools while DeckyEQ 1.0's volumes are restored is reported as invalid
-  data, not as an unexpected error.
 
 ## [1.2.0] - 2026-12-08
 

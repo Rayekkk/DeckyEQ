@@ -50,7 +50,7 @@ and uninstalling brings the sound back to normal at the same volume.
 |---|---|
 | **Device** | A SteamOS handheld. Tested on the **Legion Go 2** only |
 | **System** | SteamOS 3.7 or newer, in Gaming Mode |
-| **Plugin loader** | [Decky Loader](https://decky.xyz) |
+| **Plugin loader** | The newest stable [Decky Loader](https://decky.xyz) |
 | **Extra packages** | None, and no root access |
 
 Processors: x86_64 and ARM (aarch64). Not checked on a device yet: the 3.5 mm jack, Bluetooth, HDMI and any ARM device.
