@@ -151,7 +151,7 @@ def refusals():
         call("perform", "delete", {}, 0),
         call("perform", "revert", {"id": "nope"}, 0),
         call("perform", "save_as", {"name": ""}, 0),
-        call("perform", "save_as", {"name": " ​ "}, 0),
+        call("perform", "save_as", {"name": " \u200b "}, 0),
         call("perform", "save_as", {"name": "x" * 65}, 0),
         call("perform", "save_as", {"name": 5}, 0),
         call("perform", "own_sound", {"enabled": True, "appid": "1"}, 0),
