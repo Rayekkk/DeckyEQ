@@ -379,6 +379,7 @@ mod tests {
                     "storage::tests::an_export_that_does_not_fit_leaves_no_file",
                 ])
                 .env(SMALL, "1")
+                .env("LLVM_PROFILE_FILE", "/dev/null") // A coverage profile would not fit either.
                 .output()
                 .unwrap();
             let said = String::from_utf8_lossy(&run.stdout);
