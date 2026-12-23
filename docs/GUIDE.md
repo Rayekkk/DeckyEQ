@@ -219,15 +219,20 @@ half-written ZIP behind.
 On the Legion Go 2 the audio routing, live changes, the untouched volume and output, the
 limiter, behaviour after a crash and the CPU use (none while nothing plays) were measured,
 and EQ was checked by ear in Gaming Mode. I tested the rest of the plugin there too, including
-sleep and resume, longer listening and per-game sound with a real game. USB-C headphones
-took over the sound and gave it back on their own. The 3.5 mm jack and Bluetooth have not been checked yet, and other
-handhelds have not been tested. The
+sleep and resume, longer listening and per-game sound with a real game.
+
+I listened to version 2.0.0 with music in a game. On the speakers it was as loud with a flat EQ as without EQ, there
+was no jump in volume when I turned the sound down and EQ off, and a muted output stayed muted. USB-C headphones took
+over the sound and gave it back on their own; EQ waited in **Standby** while they played. In a measurement the sound
+before and after a flat EQ was identical, sample for sample.
+
+The 3.5 mm jack, Bluetooth and HDMI have not been checked yet, and other handhelds have not been tested. The
 [validation record](VALIDATION.md) has the details.
 
 | | Needed | Tested on |
 |---|---|---|
 | Device | A SteamOS handheld | Lenovo Legion Go 2 |
-| System | SteamOS 3.7 or newer, Decky Loader | SteamOS 3.9.8, Decky Loader 4.0.0 |
+| System | SteamOS 3.7 or newer, the newest stable Decky Loader | SteamOS 3.9.8, Decky Loader 4.0.0 |
 | Audio | PipeWire with WirePlumber 0.5 or newer | PipeWire 1.6.8, WirePlumber 0.5.18 |
 | System tools | `pipewire`, `pw-cli`, `pw-dump` and `pactl`, all part of SteamOS | The versions in SteamOS 3.9.8 |
 | Internet | Only to check for and download updates | |
@@ -493,7 +498,7 @@ set aside instead of blocking EQ.
 
 ## Development
 
-Requires Node.js 24, Python 3.14 (the version Decky Loader 3.3.1 and SteamOS use), rustup,
+Requires Node.js 24, Python 3.14 (the version Decky Loader 4.0.0 and SteamOS use), rustup,
 gcc and gcc-aarch64-linux-gnu (on Windows: WSL with them and python3.14, which `npm run test:backend` and `npm run test:rust` also use
 for the Linux tests). The backend is written in Rust (`backend/`); version 1.2.0 was the last
 with a Python backend.
