@@ -226,15 +226,19 @@ was no jump in volume when I turned the sound down and EQ off, and a muted outpu
 over the sound and gave it back on their own; EQ waited in **Standby** while they played. In a measurement the sound
 before and after a flat EQ was identical, sample for sample.
 
+The last checks before the release, on SteamOS 3.9.10, were made with the speakers muted. The sound levels, the switch to
+another output and an output that disappears were **simulated** there: the sound went to an empty virtual output, not to
+headphones. Per-game sound used a real game, and sleep and a restart of Decky were real.
+
 The 3.5 mm jack, Bluetooth and HDMI have not been checked yet, and other handhelds have not been tested. The
 [validation record](VALIDATION.md) has the details.
 
 | | Needed | Tested on |
 |---|---|---|
 | Device | A SteamOS handheld | Lenovo Legion Go 2 |
-| System | SteamOS 3.7 or newer, the newest stable Decky Loader | SteamOS 3.9.8, Decky Loader 4.0.0 |
+| System | SteamOS 3.7 or newer, the newest stable Decky Loader | SteamOS 3.9.10, Decky Loader 4.0.0 |
 | Audio | PipeWire with WirePlumber 0.5 or newer | PipeWire 1.6.8, WirePlumber 0.5.18 |
-| System tools | `pipewire`, `pw-cli`, `pw-dump` and `pactl`, all part of SteamOS | The versions in SteamOS 3.9.8 |
+| System tools | `pipewire`, `pw-cli`, `pw-dump` and `pactl`, all part of SteamOS | The versions in SteamOS 3.9.10 |
 | Internet | Only to check for and download updates | |
 
 Sound levels were measured with and without EQ, and the **Legion Go 2** preset was tuned on the

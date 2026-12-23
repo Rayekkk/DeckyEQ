@@ -3,8 +3,32 @@
 Initial development and UI preview ran on Windows. Native verification and
 deployment ran on Legion Go 2 on 2026-09-07.
 
-The latest published release is **1.2.0**. The records below the 1.1.0 section use the numbers of internal
+The release before 2.0.0 is **1.2.0**. The records below the 1.1.0 section use the numbers of internal
 development builds (1.0.0, 1.1.0 and 1.1.1 before the first public release), not of published releases.
+
+## 2.0.0 (2026-12-23): DeckyKit-RS v0.6.0
+
+Device: Legion Go 2, SteamOS 3.9.10, Decky Loader 4.0.0, installed through Decky's installer over an earlier build of
+2.0.0. The speakers stayed muted at 0%, so nothing here was heard. What marks a check as **simulated**: the sound went to
+an empty virtual output (a null sink that stands in for headphones), not to a real device.
+
+- `npm run check` passes on Windows (the backend's tests also in WSL). The answers, files and programs of 1.2.0 and this
+  version differ only where `tests/diff/README.md` says so, and the updaters of 1.0.0, 1.1.0, 1.1.1 and 1.2.0 accept the
+  package.
+- Installing it kept the settings file byte for byte; the plugin stopped in 0.1 s and EQ was active 0.4 to 0.5 s after it
+  loaded again.
+- **Simulated**: with my settings (Volume boost 9 dB) a 1 kHz and a 70 Hz tone at -1 dBFS left the filter at -1.02 dBFS, a
+  1 kHz tone at -30 dBFS 11.5 dB louder. The filter used 2.5% of one core while a tone played, the plugin 0.05 to 0.07%
+  playing or not. The plugin used 32 MiB of memory, the filter 8 MiB.
+- **Simulated**: edits, Save as new…, rename, revert, save, select, delete, reset, EQ off and on, Reconnect: 3 to 276 ms.
+  A taken name, a built-in preset, an old revision and another game's sound were refused and changed nothing.
+- **Simulated**: the output disappeared (EQ waited and no filter was left) and came back (EQ was on it within 3 s, with
+  the same sound).
+- Own sound with a real game, Hollow Knight: DeckyEQ saw it start and end, and the everyday sound came back after it.
+- Sleep for 20 s and a restart of Decky: one filter, the same settings, the speakers still muted at 0%.
+- The panel and About, with the Stable and Beta channels, show what they should.
+
+Not checked here: how it sounds, headphones plugged in while something plays, the 3.5 mm jack, Bluetooth and HDMI.
 
 ## 2.0.0 (2026-12-17): DeckyKit-RS v0.4.0
 
