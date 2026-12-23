@@ -2,48 +2,33 @@
 
 All notable changes to DeckyEQ, newest first.
 
-## [Unreleased]
+## [2.0.0] - Unreleased
 
 ### ✨ Added
 
 - **Updates:** **Update channel** in About, Stable or Beta. Beta also offers test versions before their full release.
-
-### 🔧 Changed
-
-- **Panel:** the message of an unexpected error no longer names an internal error type, also as the reason EQ paused.
-- **Presets:** importing a file that is not valid JSON names the problem and its line and column in new words.
-- **Presets:** names that differ only in special letters, such as `ß` and `ss` or `ﬁ` and `fi`, count as two names, so
-  the second one gets no number. Saved presets stay as they are.
-
-### 🐛 Fixed
-
-- **Audio:** an internal error in the middle of a change no longer leaves the sound muted or half switched: the
-  previous sound and settings come back.
-- **Audio:** choosing DeckyEQ in Steam while its own volume is not 100% no longer lowers the output twice, or more, when
-  an audio tool fails halfway.
-- **Audio:** when Steam plays to DeckyEQ itself, turning EQ off, changing its output, plugging in headphones or
-  reloading the plugin no longer makes the sound louder or unmutes it: the output takes over DeckyEQ's volume.
-- **Settings:** entries the installed version does not know are kept when something changes: beside the settings, in a
-  preset and in a game's sound.
-
-## [2.0.0] - 2026-12-15
-
-### ✨ Added
-
 - **Plugin:** runs on ARM (aarch64) SteamOS devices too; not tested on one yet.
 
 ### 🔧 Changed
 
-- **Plugin:** the license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
-- **Plugin:** the backend is a native program instead of Python. The sound, presets, per-game sounds, settings and
-  every function in the panel stay as they were.
+**Panel**
+- The message of an unexpected error no longer names an internal error type, also as the reason EQ paused.
+
+**Presets**
+- Importing a file that is not valid JSON names the problem and its line and column in new words.
+- Names that differ only in special letters, such as `ß` and `ss` or `ﬁ` and `fi`, count as two names, so the second
+  one gets no number. Saved presets stay as they are.
+
+**Plugin**
+- The license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
+- The backend is a native program instead of Python. The sound, presets, per-game sounds, settings and every function
+  in the panel stay as they were.
 
 ### 🐛 Fixed
 
 **Plugin**
-- After Decky crashed or was killed, EQ starts again with Decky instead of waiting for the old backend until
-  the console restarts.
-- When the backend stopped, the panel says so at once and tells you to restart Decky.
+- After Decky crashed or was killed, EQ works again without restarting the console: the old backend and its filter
+  end too, instead of blocking the new one.
 
 **Curve editor**
 - If a Steam update breaks the full-screen editor or a name window, it closes with a message instead of
@@ -57,12 +42,20 @@ All notable changes to DeckyEQ, newest first.
 - Importing a file with thousands of nested levels is refused with a plain reason instead of an internal error
   about the stack.
 
+**Settings**
+- Entries the installed version does not know are kept when something changes: beside the settings, in a preset and in
+  a game's sound.
+
 **Audio**
+- When Steam plays to DeckyEQ itself, turning EQ off, changing its output, plugging in headphones or reloading the
+  plugin no longer makes the sound louder or unmutes it: the output takes over DeckyEQ's volume.
+- Choosing DeckyEQ in Steam while its own volume is not 100% no longer lowers the output twice, or more, when an audio
+  tool fails halfway.
+- Choosing DeckyEQ as Steam's output while its own volume is muted and above 100% no longer lets a moment of
+  sound through.
 - On a slow microSD card, saving settings no longer delays the reaction to plugging in headphones, nor the
   panel.
 - Decky's log no longer gets the names of headphones, nor the address of Bluetooth ones.
-- Choosing DeckyEQ as Steam's output while its own volume is muted and above 100% no longer lets a moment of
-  sound through.
 - A malformed answer from the audio tools while DeckyEQ 1.0's volumes are restored is reported as invalid
   data, not as an unexpected error.
 
