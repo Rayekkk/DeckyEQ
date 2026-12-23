@@ -314,12 +314,12 @@ pub fn neutral() -> Controls {
     controls(&EqSettings::flat(), 0.0)
 }
 
-/// PipeWire's configuration of the filter process.
-pub fn filter_config(eq: &EqSettings, target: &str, owner: &str, stage: &str, boost: f64) -> Value {
-    let values = controls(eq, boost);
+/// PipeWire's configuration of the filter process, which starts neutral.
+pub fn filter_config(target: &str, owner: &str, stage: &str) -> Value {
+    let values = neutral();
     // Each slot has three serial native filters; inactive types have 0 dB gain, so a type change is a live update.
     let mut specs = vec![("bass".to_owned(), "bq_lowshelf")];
-    for i in 0..eq.bands.len() {
+    for i in 0..LIMITS.frequencies.len() {
         for (_, suffix, label) in VARIANTS {
             specs.push((format!("band{i}{suffix}"), label));
         }

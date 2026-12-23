@@ -1,19 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+use std::path::Path;
+
 use super::*;
 use crate::tests::Scratch;
-
-#[test]
-fn the_version_comes_from_package_json() {
-    let dir = Scratch::new();
-    assert_eq!(package_version(dir.path()), env!("CARGO_PKG_VERSION"));
-    std::fs::write(
-        dir.path().join("package.json"),
-        r#"{"name": "deckyeq", "version": "2.0.1"}"#,
-    )
-    .unwrap();
-    assert_eq!(package_version(dir.path()), "2.0.1");
-}
 
 #[test]
 fn calls_before_the_start_ask_to_try_again() {

@@ -1191,10 +1191,7 @@ impl Runtime {
         self.st.borrow_mut().target = Some(target.to_owned());
         // Started neutral, then moved to the settings like any edit: no cut when WirePlumber links it in.
         let stage = self.stage_library.to_string_lossy();
-        scratch_json(
-            &self.config,
-            &filter_config(&EqSettings::flat(), target, &self.owner, &stage, 0.0),
-        )?;
+        scratch_json(&self.config, &filter_config(target, &self.owner, &stage))?;
         if let Err(e) = self.spawn(eq, boost, speakers_only).await {
             self.stop(false).await?;
             return Err(e);

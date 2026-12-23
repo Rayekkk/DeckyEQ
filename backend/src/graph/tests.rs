@@ -40,11 +40,9 @@ fn the_headroom_parity_vectors_match_bit_for_bit() {
 #[test]
 fn the_graph_has_native_filters_and_the_stage_only() {
     let config = filter_config(
-        &EqSettings::flat(),
         "alsa_output.target\"quoted",
         "owner",
         "/p/bin/deckyeq_dsp.so",
-        0.0,
     );
     let args = &config["context.modules"]
         .as_array()

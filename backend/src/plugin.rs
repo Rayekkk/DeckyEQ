@@ -5,7 +5,7 @@
 //! The plugin between calls: its start, its end and the wait of a call for the start.
 
 use std::cell::{Cell, RefCell};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -22,21 +22,6 @@ use crate::storage::{PresetFiles, Store};
 
 const REPOSITORY: &str = "Rayekkk/DeckyEQ";
 const STARTING: &str = "DeckyEQ is still starting. Try again.";
-
-/// The plugin's version from its package.json (as 1.x read it); the version it was built as when that cannot be read.
-fn package_version(plugin_dir: &Path) -> String {
-    std::fs::read(plugin_dir.join("package.json"))
-        .ok()
-        .and_then(|d| serde_json::from_slice::<Value>(&d).ok())
-        .and_then(|v| v["version"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned())
-}
-
-pub fn env_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-}
 
 /// The plugin between calls.
 pub struct Eq {
@@ -56,14 +41,10 @@ pub struct Eq {
 
 impl Eq {
     pub fn new(plugin_dir: PathBuf, home: PathBuf, settings: PathBuf) -> Self {
-        let version = package_version(&plugin_dir);
-        let current = std::env::var("DECKY_PLUGIN_VERSION")
-            .ok()
-            .filter(|v| !v.is_empty())
-            .unwrap_or(version.clone());
+        let version = dk::plugin_version(&plugin_dir, env!("CARGO_PKG_VERSION"));
         // Installed 1.x updaters accept only what this one also requires: the release workflow's asset of a plugin
         // that never asks for root, with the native stage.
-        let mut config = Config::new(REPOSITORY, "DeckyEQ", "DeckyEQ", &current, &home);
+        let mut config = Config::new(REPOSITORY, "DeckyEQ", "DeckyEQ", &version, &home);
         config.package_name = Some("deckyeq".into());
         config.required.push(runtime::STAGE.into());
         config.flags = Some(vec![]);
@@ -112,7 +93,7 @@ impl Eq {
             ));
         }
         let runtime_dir =
-            env_path("DECKY_PLUGIN_RUNTIME_DIR").unwrap_or_else(|| self.settings.join("runtime"));
+            dk::plugin::runtime_dir().unwrap_or_else(|| self.settings.join("runtime"));
         let runtime = Rc::new(Runtime::new(&runtime_dir, &self.plugin_dir)?);
         if let Err(e) = runtime.recover().await {
             // Settle a DeckyEQ 1.0 crash journal even if the settings cannot be loaded.

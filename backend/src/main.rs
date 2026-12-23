@@ -25,7 +25,7 @@ use dk::json;
 use dk::plugin::Plugin;
 use dk::rpc::{Boundary, TypedMethods, on};
 
-use crate::plugin::{Eq, env_path};
+use crate::plugin::Eq;
 
 fn plugin(eq: Rc<Eq>) -> Plugin {
     // A call waits for the start itself: Eq::wait, whose refusal tells the panel to ask again soon.
@@ -69,9 +69,7 @@ fn plugin(eq: Rc<Eq>) -> Plugin {
 
 fn main() {
     let plugin_dir = dk::plugin::plugin_dir().unwrap_or_default();
-    let home = env_path("DECKY_USER_HOME")
-        .or_else(|| env_path("HOME"))
-        .unwrap_or_else(|| PathBuf::from("/"));
+    let home = dk::user_home().unwrap_or_else(|_| PathBuf::from("/"));
     let eq = Eq::new(
         plugin_dir,
         home,

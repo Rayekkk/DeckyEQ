@@ -802,14 +802,7 @@ impl Service {
                 self.draft_dirty.set(true);
                 guard = None;
                 self.write(updated.clone()).await?;
-                let mut store = self.store.borrow_mut();
-                if store
-                    .warning
-                    .as_deref()
-                    .is_some_and(|w| w.starts_with(DRAFT_WARNING))
-                {
-                    store.warning = None;
-                }
+                self.forget_draft_warning();
             }
             Ok(())
         };
@@ -905,14 +898,12 @@ impl Service {
             return; // Still dirty: the next edit or close() tries again.
         }
         self.draft_dirty.set(false);
-        let mut store = self.store.borrow_mut();
-        if store
-            .warning
-            .as_deref()
-            .is_some_and(|w| w.starts_with(DRAFT_WARNING))
-        {
-            store.warning = None;
-        }
+        self.forget_draft_warning();
+    }
+
+    fn forget_draft_warning(&self) {
+        let warning = &mut self.store.borrow_mut().warning;
+        warning.take_if(|w| w.starts_with(DRAFT_WARNING));
     }
 
     async fn export(&self, all: bool, directory: Option<String>) -> Result<String, Error> {
