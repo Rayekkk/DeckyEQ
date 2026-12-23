@@ -18,6 +18,8 @@ All notable changes to DeckyEQ, newest first.
 - **Legion Go 2** sets **Volume boost** to 9 dB only while it is chosen: another preset brings your own boost back,
   unless you moved it meanwhile, and a message says so each time. In a game's own sound it no longer changes the
   boost, which every game shares.
+- **Save** also reaches the games and the everyday sound that use the preset without changes of their own. Before,
+  they kept the old version and showed as edited, and saving there undid the newer change.
 - Importing a file that is not valid JSON names the problem and its line and column in new words.
 - Names that differ only in special letters, such as `ß` and `ss` or `ﬁ` and `fi`, count as two names, so the second
   one gets no number. Saved presets stay as they are.

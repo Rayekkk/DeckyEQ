@@ -414,6 +414,42 @@ fn presets_are_saved_renamed_discarded_and_deleted() {
 }
 
 #[test]
+fn a_saved_preset_reaches_the_other_sounds_that_play_it_unedited() {
+    let dir = Scratch::new();
+    let service = service(dir.path());
+    block_on(async {
+        let s = &service;
+        act(s, "edit", json!({"eq": bass(1.0)})).await;
+        act(s, "save_as", json!({"name": "Other"})).await; // The same sound under another name.
+        let other = data(s)["selected"].clone();
+        act(s, "save_as", json!({"name": "Mine"})).await;
+        for appid in ["1", "2", "3"] {
+            play(s, appid).await;
+            act(s, "own_sound", json!({"enabled": true, "appid": appid})).await;
+        }
+        act(s, "select", json!({"id": other})).await;
+        play(s, "2").await;
+        act(s, "edit", json!({"eq": bass(7.0)})).await;
+        let working = |appid: &str| data(s)["games"][appid]["working"].clone();
+
+        // Saved for every day: in game 1 too, but neither over game 2's edit nor in game 3's other preset.
+        play(s, "").await;
+        act(s, "edit", json!({"eq": bass(2.0)})).await;
+        act(s, "save", json!({})).await;
+        assert_eq!(working("1"), bass(2.0));
+        assert_eq!(working("2"), bass(7.0));
+        assert_eq!(working("3"), bass(1.0));
+        assert_eq!(play(s, "1").await["state"]["dirty"], json!(false));
+
+        // Saved in the game: the everyday sound follows.
+        act(s, "edit", json!({"eq": bass(3.0)})).await;
+        act(s, "save", json!({})).await;
+        assert_eq!(data(s)["outside"]["working"], bass(3.0));
+        assert_eq!(play(s, "").await["state"]["dirty"], json!(false));
+    });
+}
+
+#[test]
 fn deleting_a_preset_leaves_the_sounds_of_others_alone() {
     let dir = Scratch::new();
     let service = service(dir.path());

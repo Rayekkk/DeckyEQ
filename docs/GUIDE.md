@@ -302,7 +302,8 @@ changes the sound, and the chosen band becomes its pair (a pair becomes its firs
 ### Presets, drafts and files
 
 Slider edits are applied immediately and automatically stored as the current
-draft. **Save** commits the draft to that library entry.
+draft. **Save** commits the draft to that library entry, and to every game's own sound and the everyday sound that
+use the preset unedited; sounds edited since stay as they are.
 **Save as new…** creates an independent copy; its name field starts with the current
 preset's name, and a repeated name gets " (2)". Switching away from an edited
 draft asks before replacing it; **Discard** restores the original.

@@ -983,7 +983,15 @@ impl Service {
                     state,
                     "Built-in presets are read-only. Use Save as new… to keep your changes.",
                 )?;
-                state.presets[index].eq = state.sound.working.clone();
+                let new = state.sound.working.clone();
+                let old = std::mem::replace(&mut state.presets[index].eq, new.clone());
+                // Game and everyday sounds that play the preset as it was follow it; edited ones stay.
+                let games = state.games.iter_mut().map(|g| &mut g.sound);
+                for sound in games.chain(&mut state.outside) {
+                    if sound.selected == state.sound.selected && sound.working == old {
+                        sound.working = new.clone();
+                    }
+                }
             }
             Action::Rename { id, name: title } => {
                 confirmed(state, id)?;
