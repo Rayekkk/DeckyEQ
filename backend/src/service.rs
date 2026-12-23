@@ -926,6 +926,7 @@ impl Service {
                 state.sound.working = EqSettings::read(Some(&eq), false)?;
                 if boost.is_some() {
                     state.boost = in_range(boost, LIMITS.boost, "Volume boost")?;
+                    state.boost_before = None; // Moved by the user: theirs from now on.
                 }
             }
             Action::Enable { enabled } => {
@@ -947,13 +948,35 @@ impl Service {
                     selected: preset.id,
                     working: preset.eq,
                 };
-                // A built-in tuned with a Volume boost brings it along.
-                if let Some(boost) = preset.builtin.and_then(|b| b.boost) {
-                    state.boost = boost;
+                // A built-in tuned with a Volume boost brings it along, until another preset is chosen. The boost is
+                // shared, so a game's own sound leaves it alone.
+                let everyday = state.scope.is_empty();
+                match preset.builtin.and_then(|b| b.boost) {
+                    Some(tuned) if tuned != state.boost && everyday => {
+                        state.boost_before = Some(state.boost);
+                        state.boost = tuned;
+                        return Ok(Some(format!("Volume boost set to {tuned} dB")));
+                    }
+                    Some(tuned) if tuned != state.boost => {
+                        return Ok(Some(format!(
+                            "This preset is tuned for Volume boost {tuned} dB. Yours is shared by every game and stays at {} dB.",
+                            state.boost
+                        )));
+                    }
+                    None if everyday => {
+                        if let Some(before) = state.boost_before.take() {
+                            state.boost = before;
+                            return Ok(Some(format!("Volume boost back to {before} dB")));
+                        }
+                    }
+                    _ => {}
                 }
             }
             Action::SaveAs { name } => {
                 state.sound.selected = state.create_preset(&name, state.sound.working.clone())?;
+                if state.scope.is_empty() {
+                    state.boost_before = None; // Saved with the boost it plays at: the user's own now.
+                }
             }
             Action::Save {} => {
                 let index = user_preset(

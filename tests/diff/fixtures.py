@@ -219,6 +219,7 @@ def main_case():
         r("edit", {"eq": eq()}),  # level up last
         r.stale("edit", {"eq": eq(bass=1)}),
         r("select", {"id": "legion-go-2"}),  # brings a volume boost
+        r("edit", {"eq": eq(bass=1), "boost": 9}),  # the user's own from here on: 1.2.0 never gives the old one back
         r("select", {"id": "go-s-original"}),
         r("revert", {}, changes=False),  # nothing to revert
         r("reset", {}),

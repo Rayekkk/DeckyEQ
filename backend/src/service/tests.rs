@@ -457,16 +457,74 @@ fn a_saved_change_takes_the_slider_edits_before_it_along_in_one_write() {
 }
 
 #[test]
-fn only_the_legion_go_2_preset_sets_the_volume_boost() {
+fn the_legion_go_2_preset_sets_the_volume_boost_until_another_one_is_chosen() {
     let dir = Scratch::new();
     let service = service(dir.path());
     block_on(async {
-        act(&service, "select", json!({"id": "more-bass"})).await;
-        assert_eq!(data(&service)["boost"], json!(0.0));
-        act(&service, "select", json!({"id": "legion-go-2"})).await;
-        assert_eq!(data(&service)["boost"], json!(9.0));
-        act(&service, "select", json!({"id": "flat"})).await;
-        assert_eq!(data(&service)["boost"], json!(9.0));
+        let s = &service;
+        let select = async |id: &str, note: Option<&str>, boost: f64| {
+            let answer = act(s, "select", json!({"id": id})).await;
+            assert_eq!(answer["message"], json!(note), "{id}");
+            assert_eq!(s.data().boost, boost, "{id}");
+        };
+        let boost = |boost: f64| act(s, "edit", json!({"eq": bass(1.0), "boost": boost}));
+        let (set, back) = ("Volume boost set to 9 dB", "Volume boost back to 2.5 dB");
+        select("more-bass", None, 0.0).await;
+        boost(2.5).await;
+        select("legion-go-2", Some(set), 9.0).await;
+        // Kept over a restart, slider edits and a reset; chosen again it is still the user's.
+        assert_eq!(on_disk(dir.path())["boost_before"], json!(2.5));
+        assert_eq!(State::read(&on_disk(dir.path())).unwrap(), s.data());
+        act(s, "edit", json!({"eq": bass(2.0)})).await;
+        act(s, "reset", json!({})).await;
+        select("legion-go-2", None, 9.0).await;
+        select("flat", Some(back), 2.5).await;
+        select("more-bass", None, 2.5).await;
+
+        // Moved by the user, also back to the same value: theirs.
+        select("legion-go-2", Some(set), 9.0).await;
+        boost(9.0).await;
+        select("flat", None, 9.0).await;
+        // Theirs before: nothing to give back.
+        select("legion-go-2", None, 9.0).await;
+        select("flat", None, 9.0).await;
+
+        // Saved as a preset of their own.
+        boost(2.5).await;
+        select("legion-go-2", Some(set), 9.0).await;
+        act(s, "save_as", json!({"name": "Mine"})).await;
+        select("flat", None, 9.0).await;
+    });
+}
+
+#[test]
+fn a_games_own_sound_never_moves_the_volume_boost() {
+    let dir = Scratch::new();
+    let service = service(dir.path());
+    block_on(async {
+        let s = &service;
+        let own = json!({"enabled": true, "appid": "730"});
+        play(s, "730").await;
+        act(s, "own_sound", own.clone()).await;
+        let answer = act(s, "select", json!({"id": "legion-go-2"})).await;
+        assert_eq!(
+            answer["message"],
+            json!(
+                "This preset is tuned for Volume boost 9 dB. Yours is shared by every game and stays at 0 dB."
+            )
+        );
+        assert_eq!((s.data().boost, s.data().boost_before), (0.0, None));
+
+        // The everyday sound brings the boost; what the game chooses or saves takes none of it back.
+        play(s, "").await;
+        act(s, "select", json!({"id": "legion-go-2"})).await;
+        play(s, "730").await;
+        act(s, "select", json!({"id": "flat"})).await;
+        act(s, "save_as", json!({"name": "Game"})).await;
+        assert_eq!((s.data().boost, s.data().boost_before), (9.0, Some(0.0)));
+        play(s, "").await;
+        act(s, "select", json!({"id": "flat"})).await;
+        assert_eq!((s.data().boost, s.data().boost_before), (0.0, None));
     });
 }
 

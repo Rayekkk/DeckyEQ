@@ -70,6 +70,9 @@ Also intended:
 - `main`: a preset file that is no JSON is refused with the same `Invalid preset JSON: `, but the reason after it is
   serde's (`trailing comma at line 1 column 43`), not Python's. Nesting deeper than 64 levels is refused too, and a
   number too large for a float (`1e999`) is such a reason, where 1.2.0 read it as infinity and refused what it was for.
+- `main`: choosing Legion Go 2 answers with a message about its Volume boost. Not in a case: another preset brings the
+  user's own boost back (kept as `boost_before` in the settings), and in a game's own sound the boost stays; 1.2.0 left
+  it at 9 dB for everything.
 - `byhand`: keys DeckyEQ does not know stay in the settings, beside the settings, in a preset and in a game; 1.2.0
   dropped them at the first change. In `outside`, the everyday sound kept while a game's plays, they are still dropped.
   A number below 0.0001 is written `0.00001` instead of `1e-05`, in the settings and in the filter's controls: the same

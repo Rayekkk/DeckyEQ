@@ -33,6 +33,7 @@ export function seed(): Snapshot {
 
 export class PreviewEngine implements Transport {
   value = seed();
+  private boostBefore?: number;
   async status() { return structuredClone(this.value); }
   /** Only tracks the game and its toggle; the sounds themselves are not swapped. */
   async setGame(appid: string, name: string): Promise<Result> {
@@ -53,16 +54,23 @@ export class PreviewEngine implements Transport {
     const builtIn = { save: "Built-in presets are read-only. Use Save as new… to keep your changes.",
       rename: "Built-in presets cannot be renamed.", delete: "Built-in presets cannot be deleted." }[action];
     if (builtIn && selected().factory) return refuse(builtIn);
-    if (action === "edit") { state.working = cloneEQ(payload.eq); if ("boost" in payload) state.boost = payload.boost; }
+    let message: string | null = null;
+    if (action === "edit") { state.working = cloneEQ(payload.eq); if ("boost" in payload) { state.boost = payload.boost; this.boostBefore = undefined; } }
     if (action === "enable") state.enabled = payload.enabled;
     if (action === "output") { state.target = payload.target; state.speakers_only = payload.speakers_only; }
     if (action === "save_as") {
       const p: Preset = { id: crypto.randomUUID(), name: payload.name, eq: cloneEQ(state.working) };
       value.presets.push(p); state.selected = p.id;
+      if (!state.scope) this.boostBefore = undefined;
     }
     if (action === "select") {
       state.selected = payload.id; state.working = cloneEQ(selected().eq);
-      if (selected().boost !== undefined) state.boost = selected().boost!;
+      const tuned = selected().boost;
+      if (!state.scope && tuned !== undefined && tuned !== state.boost) {
+        this.boostBefore = state.boost; state.boost = tuned; message = `Volume boost set to ${tuned} dB`;
+      } else if (!state.scope && tuned === undefined && this.boostBefore !== undefined) {
+        state.boost = this.boostBefore; this.boostBefore = undefined; message = `Volume boost back to ${state.boost} dB`;
+      }
     }
     if (action === "save") selected().eq = cloneEQ(state.working);
     if (action === "rename") selected().name = payload.name;
@@ -84,6 +92,6 @@ export class PreviewEngine implements Transport {
     Object.assign(value.audio, headroom(eq));
     value.revision++;
     this.value = value;
-    return { ok: true, state: await this.status(), ...(action === "export" ? { path: `${value.export_directory}/preview-preset.json` } : {}) };
+    return { ok: true, state: await this.status(), message, ...(action === "export" ? { path: `${value.export_directory}/preview-preset.json` } : {}) };
   }
 }

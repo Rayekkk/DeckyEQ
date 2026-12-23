@@ -240,7 +240,7 @@ fn a_file_of_version_1_has_no_preamp_above_0() {
 fn the_state_round_trips_through_validation() {
     let state = State::default();
     let portable = state.portable();
-    for unused in ["boost", "games", "scope", "outside"] {
+    for unused in ["boost", "boost_before", "games", "scope", "outside"] {
         assert!(portable.get(unused).is_none(), "{unused}");
     }
     assert_eq!(State::read(&portable).unwrap(), state);

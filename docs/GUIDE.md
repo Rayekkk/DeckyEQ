@@ -105,7 +105,7 @@ You can save up to 64 presets.
 | Clear voices | Brings dialogue forward: a little less boom, more presence around 2–4 kHz |
 | More bass | A fuller low end where small speakers can still play it, around 100–250 Hz |
 | Legion Go S | GAZuOOT's community speaker preset for the Legion Go S, with its +8 dB input boost |
-| Legion Go 2 | Speaker tuning for the Legion Go 2, made by ear from the Legion Go S preset; choosing it also sets **Volume boost** to 9 dB |
+| Legion Go 2 | Speaker tuning for the Legion Go 2, made by ear from the Legion Go S preset; choosing it also sets **Volume boost** to 9 dB, until you choose another preset |
 
 Built-in presets cannot be overwritten, but you can edit them and keep the result with
 **Save as new…**. The **Legion Go S** preset is community tuning, not a measured calibration;
@@ -326,7 +326,9 @@ community tuning preset, not a measured calibration for Go 2.
 Legion Go S preset: standard bands (31.5 Hz low shelf -3.5 dB, 63 Hz +1.5, 125/250 Hz +4.5,
 500 Hz -4, 1 kHz high shelf -4.5, 2 kHz -4, 4 kHz +1.5, 8/16 kHz +1), Bass +2.5 dB, Treble
 +1.5 dB, Stereo width 160% and Input level +8 dB. It is the only preset that also sets the
-global **Volume boost** (9 dB) when chosen; other presets leave the boost as it is.
+global **Volume boost** (9 dB) when chosen. The next preset you choose brings your own boost back, unless you moved
+the slider or used **Save as new…** meanwhile: then the boost is yours and stays. In a game's own sound the preset
+leaves the boost alone and a message names the one it is tuned for.
 
 **Export this sound** includes the current draft, even if it has not been
 saved to a named preset. **Export your presets** includes the saved user

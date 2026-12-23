@@ -440,6 +440,8 @@ pub struct State {
     pub speakers_only: bool,
     /// The Volume boost, in no preset: the device is quiet, not the sound.
     pub boost: f64,
+    /// The user's Volume boost, while the everyday sound's preset has set its own and nobody has moved it since.
+    pub boost_before: Option<f64>,
     /// What plays now: the everyday sound, or that of the game in `scope`.
     pub sound: Sound,
     pub presets: Vec<Preset>,
@@ -459,6 +461,7 @@ impl Default for State {
             target: String::new(),
             speakers_only: true,
             boost: 0.0,
+            boost_before: None,
             sound: Sound {
                 selected: FLAT.into(),
                 working: EqSettings::flat(),
@@ -472,12 +475,13 @@ impl Default for State {
     }
 }
 
-const STATE_KEYS: [&str; 11] = [
+const STATE_KEYS: [&str; 12] = [
     "version",
     "enabled",
     "target",
     "speakers_only",
     "boost",
+    "boost_before",
     "selected",
     "working",
     "presets",
@@ -538,6 +542,7 @@ impl State {
         };
         let (enabled, speakers_only) = (flag("enabled")?, flag("speakers_only")?);
         let target = output_name(text(value, "target"))?;
+        let number = |key: &str| map.get(key).and_then(Value::as_f64);
         let boost = match map.get("boost") {
             None => 0.0,
             Some(boost) => in_range(boost.as_f64(), LIMITS.boost, "Volume boost")?,
@@ -601,6 +606,7 @@ impl State {
             target,
             speakers_only,
             boost,
+            boost_before: in_range(number("boost_before"), LIMITS.boost, "Volume boost").ok(),
             sound: Sound { selected, working },
             presets,
             scope,
@@ -616,6 +622,9 @@ impl State {
                                "speakers_only": self.speakers_only});
         if self.boost != 0.0 {
             state["boost"] = json!(self.boost);
+        }
+        if let Some(before) = self.boost_before {
+            state["boost_before"] = json!(before);
         }
         state["selected"] = json!(self.sound.selected);
         state["working"] = self.sound.working.portable();

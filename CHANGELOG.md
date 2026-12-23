@@ -15,6 +15,9 @@ All notable changes to DeckyEQ, newest first.
 - The message of an unexpected error no longer names an internal error type, also as the reason EQ paused.
 
 **Presets**
+- **Legion Go 2** sets **Volume boost** to 9 dB only while it is chosen: another preset brings your own boost back,
+  unless you moved it meanwhile, and a message says so each time. In a game's own sound it no longer changes the
+  boost, which every game shares.
 - Importing a file that is not valid JSON names the problem and its line and column in new words.
 - Names that differ only in special letters, such as `ß` and `ss` or `ﬁ` and `fi`, count as two names, so the second
   one gets no number. Saved presets stay as they are.
@@ -22,7 +25,7 @@ All notable changes to DeckyEQ, newest first.
 **Plugin**
 - The license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
 - The backend is a native program instead of Python. The sound, presets, per-game sounds, settings and every function
-  in the panel stay as they were.
+  in the panel stay as they were, apart from the changes listed here.
 
 ### 🐛 Fixed
 
