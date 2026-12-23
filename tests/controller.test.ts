@@ -207,7 +207,7 @@ describe("disconnected actions", () => {
   });
 });
 
-describe("audit regressions", () => {
+describe("edits in flight", () => {
   it("shows the newer edit, not the older write's result, while the newer one is in flight", async () => {
     const h = harness(); await h.controller.refresh();
     const first = deferred<Result>(), second = deferred<Result>();
@@ -283,7 +283,7 @@ describe("boost and polling", () => {
   });
 });
 
-describe("queue promises (audit mutations)", () => {
+describe("queue promises", () => {
   it("never has two writes in flight", async () => {
     const h = harness(); await h.controller.refresh();
     let inFlight = 0, most = 0;

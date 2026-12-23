@@ -419,7 +419,7 @@ Neither is a loudness normalizer or a guarantee against physical speaker distort
 Upgrading from 1.0: the Automatic headroom switch is gone and headroom is always automatic.
 It now lowers the level only for EQ boosts above 6 dB, so most presets play louder than in 1.0;
 presets that had the switch off may play slightly quieter (Go S: about 0.6 dB).
-Presets still carry the old `auto_headroom` field for compatibility; it is no longer read.
+Presets still carry the old `auto_headroom` field for compatibility; it no longer changes the sound.
 
 The runtime lowers the input level before altering filters, writes the filters in
 one step (PipeWire resets a filter's state on every write, so steps would only add

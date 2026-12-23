@@ -28,7 +28,7 @@ def compiler(cpu):
         libc = f"libc6-dev-{'arm64' if cpu == 'aarch64' else 'amd64'}-cross"
         if os.environ.get("GITHUB_ACTIONS") != "true":
             raise SystemExit(f"The audio stage for {cpu} needs {cross} (Debian and Ubuntu: {package}).")
-        # Here and not in a workflow step: the shared release workflow runs only `npm run check`.
+        # Here and not in a workflow step, so every job that builds the stage gets its compiler.
         subprocess.run(["sudo", "apt-get", "update", "-q"], check=True)
         subprocess.run(["sudo", "apt-get", "install", "-qy", "--no-install-recommends", package, libc],
                        check=True)
