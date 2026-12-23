@@ -76,6 +76,8 @@ Also intended:
 - Not in a case: Save also gives the new version to the game and everyday sounds that play the preset unedited; 1.2.0
   left them on the old one.
 - Not in a case: turning a game's own sound off keeps it (`off` in the game's entry); 1.2.0 deleted it.
+- `main`: a path outside the home folder is refused in new words, because microSD cards and USB drives (`/run/media`)
+  are taken too.
 - `byhand`: keys DeckyEQ does not know stay in the settings, beside the settings, in a preset and in a game; 1.2.0
   dropped them at the first change. In `outside`, the everyday sound kept while a game's plays, they are still dropped.
   A number below 0.0001 is written `0.00001` instead of `1e-05`, in the settings and in the filter's controls: the same

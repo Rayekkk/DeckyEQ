@@ -206,11 +206,16 @@ impl Store {
     }
 }
 
-/// Preset files the user imports and exports, inside the home folder.
+/// Where SteamOS mounts microSD cards and USB drives.
+const REMOVABLE: &str = "/run/media";
+const OUTSIDE: &str = "Choose a place in your home folder, or on a microSD card or USB drive.";
+
+/// Preset files the user imports and exports, inside the home folder or on a card or drive.
 #[derive(Clone)]
 pub struct PresetFiles {
     pub home: PathBuf,
     pub default_directory: PathBuf,
+    removable: PathBuf,
 }
 
 /// Every link followed, also when the file itself does not exist.
@@ -238,10 +243,11 @@ impl PresetFiles {
         Self {
             home,
             default_directory,
+            removable: PathBuf::from(REMOVABLE),
         }
     }
 
-    fn inside_home(&self, raw: &str) -> Result<PathBuf, Error> {
+    fn allowed(&self, raw: &str) -> Result<PathBuf, Error> {
         if raw.is_empty() || raw.chars().count() > 4096 {
             return Err(Error::refusal("Choose a path in your home directory."));
         }
@@ -249,19 +255,16 @@ impl PresetFiles {
             return Err(Error::refusal("An absolute file path is required."));
         }
         if raw.contains('\0') {
-            return Err(Error::refusal("Choose a path inside your home directory."));
+            return Err(Error::refusal(OUTSIDE));
         }
+        let inside = |p: &Path| p.starts_with(&self.home) || p.starts_with(&self.removable);
         let candidate = resolve(Path::new(raw));
-        if !candidate.starts_with(&self.home) {
-            return Err(Error::refusal("Choose a path inside your home directory."));
+        if !inside(&candidate) {
+            return Err(Error::refusal(OUTSIDE));
         }
         for part in lexical_chain(raw) {
-            // Links inside the home folder are refused; links above it (such as /home itself) are not.
-            if is_symlink(&part)
-                && part
-                    .parent()
-                    .is_some_and(|p| resolve(p).starts_with(&self.home))
-            {
+            // Links inside these folders are refused; links above them (such as /home itself) are not.
+            if is_symlink(&part) && part.parent().is_some_and(|p| inside(&resolve(p))) {
                 return Err(Error::refusal(
                     "Symbolic link paths are not supported for preset exchange.",
                 ));
@@ -272,7 +275,7 @@ impl PresetFiles {
 
     /// The text of a preset file. Short messages without the path, which names the user.
     pub fn read(&self, path: &str) -> Result<String, Error> {
-        let path = self.inside_home(path)?;
+        let path = self.allowed(path)?;
         if !is_json(&path) {
             return Err(Error::refusal("Choose a .json preset file."));
         }
@@ -304,7 +307,7 @@ impl PresetFiles {
         directory: Option<&str>,
     ) -> Result<String, Error> {
         let usual = self.default_directory.to_string_lossy();
-        let folder = self.inside_home(directory.filter(|d| !d.is_empty()).unwrap_or(&usual))?;
+        let folder = self.allowed(directory.filter(|d| !d.is_empty()).unwrap_or(&usual))?;
         let slug = slug(title);
         let payload = format!("{}\n", dk::json::dumps(document, Some(2)));
         let cannot = || Error::refusal("Cannot save there. Choose another folder.");
@@ -615,7 +618,9 @@ mod tests {
         std::fs::create_dir(root.join("other")).unwrap();
         // Links above the home folder are the system's: /home itself may be one.
         symlink(root.join("home"), root.join("link")).unwrap();
-        let files = PresetFiles::new(&root.join("link"));
+        let mut files = PresetFiles::new(&root.join("link"));
+        assert_eq!(files.removable, Path::new("/run/media"));
+        files.removable = root.join("media");
         let path = |p: &str| root.join(p).to_str().unwrap().to_owned();
         let read = |p: &str| files.read(p).map_err(|e| e.message().to_owned());
         let refused = |p: &str, text: &str| assert_eq!(read(p), Err(text.into()), "{p}");
@@ -626,7 +631,7 @@ mod tests {
         assert_eq!(read(&path("link/sub/good.json")).unwrap(), "{}");
 
         std::fs::write(root.join("other/x.json"), "{}").unwrap();
-        let outside = "Choose a path inside your home directory.";
+        let outside = "Choose a place in your home folder, or on a microSD card or USB drive.";
         refused(&path("other/x.json"), outside);
         refused(&path("home/../other/x.json"), outside);
         refused("/etc/passwd", outside);
@@ -645,6 +650,20 @@ mod tests {
         symlink(root.join("home/sub"), root.join("home/in")).unwrap();
         let linked = "Symbolic link paths are not supported for preset exchange.";
         refused(&path("home/in/good.json"), linked);
+
+        // A microSD card or USB drive: the same checks, and not its neighbours.
+        std::fs::create_dir_all(root.join("media/deck/CARD")).unwrap();
+        std::fs::create_dir(root.join("media2")).unwrap();
+        let card = files.write(&json!({}), "Warm", Some(&path("media/deck/CARD")));
+        assert_eq!(read(&card.unwrap()).unwrap(), "{}\n");
+        refused(&path("media/deck/CARD/../../../other/x.json"), outside);
+        refused(&path("media2/x.json"), outside);
+        symlink(root.join("other"), root.join("media/deck/CARD/out")).unwrap();
+        refused(&path("media/deck/CARD/out/x.json"), outside);
+        symlink(root.join("media/deck/CARD"), root.join("media/link")).unwrap();
+        refused(&path("media/link/Warm.json"), linked);
+        symlink(root.join("media/deck/CARD"), root.join("home/card")).unwrap();
+        refused(&path("home/card/Warm.json"), linked);
 
         refused(
             &path("home/none.json"),

@@ -114,12 +114,14 @@ the [preset notes](GO_S_PRESET.md) list its exact settings. If it sounds squashe
 
 **Show import or export** offers:
 
-- **Import presets…**: adds presets from a DeckyEQ JSON file in your home folder (up to 256 KiB).
+- **Import presets…**: adds presets from a DeckyEQ JSON file (up to 256 KiB) in your home folder or
+  on a microSD card or USB drive.
   It never overwrites a preset or changes what plays. EasyEffects and Equalizer APO files need
   converting first.
 - **Export this sound**: the sound playing now, including unsaved edits.
 - **Export your presets**: all the presets you saved.
-- **Export this sound to…**: the sound playing now, into a folder you choose.
+- **Export this sound to…**: the sound playing now, into a folder you choose, also on a microSD card
+  or USB drive.
 
 Exports go to `~/Documents/DeckyEQ/` and never overwrite an existing file.
 
@@ -343,8 +345,8 @@ and never overwrites an existing file. All of these sit under **Show import or e
 which also offers another export folder.
 
 Import uses Decky's file picker. Place imported files in your home directory,
-for example Downloads. Only bounded UTF-8 `.json` files inside the user's home
-are accepted. Maximum file size: 256 KiB. Import validates every entry before
+for example Downloads, or on a microSD card or USB drive (`/run/media`). Only bounded UTF-8 `.json` files there
+are accepted, and no links. Maximum file size: 256 KiB. Import validates every entry before
 adding anything; it does not overwrite presets or automatically change playback.
 Names that collide get a suffix. Files from EasyEffects, APO or other equalizers
 are not silently approximated; this version accepts the DeckyEQ schema only.
