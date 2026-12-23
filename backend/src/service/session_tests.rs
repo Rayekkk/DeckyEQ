@@ -583,6 +583,7 @@ fn a_game_gets_its_own_sound_and_gives_the_everyday_one_back() {
             assert!(s.plays(&bass(4.0)));
             play(hades).await;
             assert!(s.plays(&bass(-2.0)));
+            s.until("saved", || !s.service.draft_dirty.get()).await;
             // Both are on the disk, so a restart in the game loses neither.
             let saved = s.saved();
             assert_eq!(saved["scope"], json!("1145360"));
@@ -1251,6 +1252,44 @@ fn a_game_switch_the_audio_refuses_loses_neither_sound() {
             assert!(s.plays(&bass(4.0)));
             assert_eq!(s.data()["games"]["730"]["working"], bass(-2.0));
             assert_eq!(s.service.snapshot()["audio"]["game_error"], Value::Null);
+        },
+    );
+}
+
+#[test]
+fn a_full_disk_keeps_no_game_from_its_sound_and_is_tried_again() {
+    session(
+        |_| {},
+        |s| async move {
+            s.enable().await;
+            s.play("730").await;
+            s.act("own_sound", json!({"enabled": true, "appid": "730"}))
+                .await;
+            s.act("edit", json!({"eq": bass(-2.0)})).await;
+            s.until("saved", || !s.service.draft_dirty.get()).await;
+            // A folder where the settings file belongs: every save fails.
+            let blocked = s.dir.path().join("blocked");
+            std::fs::create_dir_all(blocked.join("x")).unwrap();
+            let path = std::mem::replace(&mut s.service.store.borrow_mut().path, blocked);
+            for (appid, eq) in [("", bass(4.0)), ("730", bass(-2.0)), ("", bass(4.0))] {
+                let answer = s.play(appid).await;
+                assert_eq!(answer["ok"], json!(true), "{answer}");
+                s.until("a failed save", || {
+                    s.service.draft_task.borrow().is_none()
+                        && s.service.store.borrow().warning.is_some()
+                })
+                .await;
+                assert!(s.plays(&eq), "{appid}");
+                assert_eq!(s.data()["scope"], json!(appid));
+            }
+            assert_eq!(s.saved()["scope"], json!("730"));
+
+            // With space again, the monitor's pass saves it, without another change.
+            s.service.store.borrow_mut().path = path;
+            s.heartbeat().await.unwrap();
+            s.until("saved", || !s.service.draft_dirty.get()).await;
+            assert_eq!(s.saved(), s.data());
+            assert_eq!(s.service.store.borrow().warning, None);
         },
     );
 }

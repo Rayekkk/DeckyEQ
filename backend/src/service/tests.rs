@@ -633,6 +633,7 @@ fn a_game_sound_switched_off_is_kept_until_it_is_switched_on_or_forgotten() {
         play(s, "").await;
         play(s, "730").await;
         plays("", flat_eq());
+        assert!(!s.draft_dirty.get()); // The switches changed nothing to save.
         assert_eq!(on_disk(dir.path())["games"]["730"]["off"], json!(true));
         assert_eq!(State::read(&on_disk(dir.path())).unwrap(), s.data());
         act(s, "edit", json!({"eq": bass(1.0)})).await; // The everyday sound.

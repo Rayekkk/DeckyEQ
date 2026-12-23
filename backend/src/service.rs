@@ -392,6 +392,11 @@ impl Service {
         };
         let changed = self.runtime.wait_for_change(wait).await || self.owed.get();
         self.owed.set(changed);
+        // Settings a full disk refused are tried again, unless a change or its save is under way.
+        let failed = self.draft_dirty.get() && self.draft_task.borrow().is_none();
+        if failed && !self.closed.get() && self.changes.try_lock().is_ok() {
+            self.save_soon();
+        }
         {
             let _guard = self.lock.lock().await;
             if self.closed.get() || !self.runtime.supported {
@@ -634,7 +639,8 @@ impl Service {
         if self.data.borrow().scope != scope {
             let mut updated = self.data();
             updated.switch_scope(&scope);
-            if let Err(e) = self.commit(updated, true).await {
+            // The sound is right also when it cannot be saved: like a slider edit, it is written soon after.
+            if let Err(e) = self.commit(updated, false).await {
                 // Shown with "could not be applied"; the panel retries every 30 s: log the reason once.
                 if self.data.borrow().scope.is_empty() {
                     *self.game.borrow_mut() = game;
@@ -766,7 +772,8 @@ impl Service {
     }
 
     /// Applies the new settings to audio, then to disk; any failure restores the previous
-    /// sound. Slider edits (backup false) are saved DRAFT_SAVE_SECONDS after the last one. The caller holds `changes`.
+    /// sound. Slider edits and game switches (backup false) are saved DRAFT_SAVE_SECONDS after the last one. The
+    /// caller holds `changes`.
     async fn commit(self: &Rc<Self>, updated: State, backup: bool) -> Result<(), Error> {
         let old = self.data();
         if updated == old {
@@ -901,7 +908,7 @@ impl Service {
                 warn!("{DRAFT_WARNING}{}", e.message()); // Each later slider edit tries again: log once.
             }
             self.store.borrow_mut().warning = Some(warning);
-            return; // Still dirty: the next edit or close() tries again.
+            return; // Still dirty: the monitor's next pass, the next edit or close() tries again.
         }
         self.draft_dirty.set(false);
         self.forget_draft_warning();
