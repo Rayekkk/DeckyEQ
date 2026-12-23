@@ -82,6 +82,11 @@ Also intended:
   dropped them at the first change. In `outside`, the everyday sound kept while a game's plays, they are still dropped.
   A number below 0.0001 is written `0.00001` instead of `1e-05`, in the settings and in the filter's controls: the same
   number.
+- `legacy`: the notice about recovered settings ends with the first change in the panel; 1.2.0 kept it until Decky
+  restarted. The answer to `enable` has `null` as its `warning`.
+- Not in a case: a switch to or from a game's own sound is saved about a second later, like a slider edit, and stays
+  when that save fails; 1.2.0 saved it at once and undid it. The monitor tries a failed save of either again about
+  every 15 s; 1.2.0 waited for the next change or the unload.
 - Not in a case: an export of all presets while there are none is refused; 1.2.0 wrote a file with Flat.
 - Not in a case: an export of Flat, Clear voices or More bass as they are
   writes a band's `type` before its `frequency`; 1.2.0 wrote it last there and first elsewhere. The values are the same.

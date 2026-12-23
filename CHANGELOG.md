@@ -53,7 +53,7 @@ All notable changes to DeckyEQ, newest first.
 - On a full disk, a game's own sound still starts with the game and ends when it closes.
 
 **Settings**
-- Changes a full disk kept from being saved are saved once there is space again.
+- Edits to the sound that a full disk kept from being saved are saved once there is space again.
 - The notice about recovered settings goes away with your next change instead of staying until Decky restarts.
 - Entries the installed version does not know are kept when something changes: beside the settings, in a preset and in
   a game's sound.

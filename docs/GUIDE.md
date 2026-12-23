@@ -444,9 +444,10 @@ are serialized. While audio plays, every change is read back from PipeWire befor
 it is confirmed; a failed or interrupted write makes the next change read the
 filter afresh, so a rollback really restores the previous sound. Slider edits
 are kept in memory at once and saved to disk about one second after the last
-change, and so is a switch to or from a game's own sound (any other action saves
-immediately; unloading saves too). A save that fails, for example on a full disk, is
-tried again about every 15 seconds.
+change, and so is a switch to or from a game's own sound. If that save fails, for example
+on a full disk, the sound stays and the save is tried again about every 15 seconds. Any
+other action saves immediately, and if it cannot, it is undone with a message. Unloading
+saves too.
 
 When nothing plays, the filter suspends together with its output and uses no CPU.
 A suspended filter keeps reporting its previous controls but stores new ones and
