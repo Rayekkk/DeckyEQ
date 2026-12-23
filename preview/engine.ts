@@ -24,7 +24,7 @@ export function seed(): Snapshot {
           ["lowshelf", 31.5, -3.5, 1], ["peaking", 63, 1.5, 1.4], ["peaking", 125, 4.5, 1], ["peaking", 250, 4.5, 1],
           ["peaking", 500, -4, 1], ["highshelf", 1000, -4.5, 1], ["peaking", 2000, -4, 1], ["peaking", 4000, 1.5, 1.4],
           ["peaking", 8000, 1, 1.4], ["peaking", 16000, 1, 1]] as const).map(([type, frequency, gain, q]) => ({ type, frequency, gain, q })) },
-        description: "Speaker tuning for the Legion Go 2. Choosing it also sets Volume boost to 9 dB." }], dirty: false,
+        description: "Speaker tuning for the Legion Go 2. Choosing it also sets Volume boost to 9 dB, except in a game's own sound." }], dirty: false,
     audio: { supported: true, phase: "off", message: "EQ is off, so changes are not heard.", error: null, game_error: null,
       outputs: [{ name: "alsa_output.preview", description: "Legion Go 2 speakers", port: "analog-output-speaker", speaker: true }],
       default: "alsa_output.preview", compensation: 0, effective_preamp: 0 },

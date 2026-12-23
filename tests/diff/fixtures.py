@@ -81,7 +81,9 @@ def case(name, home_name, steps, **extra):
             # preset ids and the filter's owner are random (a SHA-256 is longer), a damaged file's copy is named
             # after the time, Python names the stack it used when a preset file nests too deep
             "steps": steps, "ignore": [r"\b[0-9a-f]{32}\b", r"(?<=\.corrupt-)\d{8}T\d{6}Z-[0-9a-f]{6}",
-                                       r"(?<=Stack overflow \(used )\d+(?= kB\))"], **extra}
+                                       r"(?<=Stack overflow \(used )\d+(?= kB\))",
+                                       # Legion Go 2's description, in every state
+                                       r"(?<=sets Volume boost to 9 dB)(, except in a game's own sound)?"], **extra}
     (BUILD / f"{name}.json").write_text(json.dumps(body, indent=1, ensure_ascii=False))
 
 

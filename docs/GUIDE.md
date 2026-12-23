@@ -105,7 +105,7 @@ You can save up to 64 presets.
 | Clear voices | Brings dialogue forward: a little less boom, more presence around 2–4 kHz |
 | More bass | A fuller low end where small speakers can still play it, around 100–250 Hz |
 | Legion Go S | GAZuOOT's community speaker preset for the Legion Go S, with its +8 dB input boost |
-| Legion Go 2 | Speaker tuning for the Legion Go 2, made by ear from the Legion Go S preset; choosing it also sets **Volume boost** to 9 dB, until you choose another preset |
+| Legion Go 2 | Speaker tuning for the Legion Go 2, made by ear from the Legion Go S preset; choosing it also sets **Volume boost** to 9 dB, until you choose another preset; in a game's own sound the boost stays as it is |
 
 Built-in presets cannot be overwritten, but you can edit them and keep the result with
 **Save as new…**. The **Legion Go S** preset is community tuning, not a measured calibration;

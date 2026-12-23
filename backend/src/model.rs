@@ -385,7 +385,9 @@ static BUILTINS: LazyLock<Vec<Preset>> = LazyLock::new(|| {
             "Legion Go 2",
             EqSettings::legion_go_2(),
             Some(9.0),
-            Some("Speaker tuning for the Legion Go 2. Choosing it also sets Volume boost to 9 dB."),
+            Some(
+                "Speaker tuning for the Legion Go 2. Choosing it also sets Volume boost to 9 dB, except in a game's own sound.",
+            ),
         ),
     ]
 });

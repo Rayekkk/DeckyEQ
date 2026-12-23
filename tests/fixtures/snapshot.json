@@ -468,7 +468,7 @@
       },
       "factory": true,
       "boost": 9.0,
-      "description": "Speaker tuning for the Legion Go 2. Choosing it also sets Volume boost to 9 dB."
+      "description": "Speaker tuning for the Legion Go 2. Choosing it also sets Volume boost to 9 dB, except in a game's own sound."
     },
     {
       "id": "00000000000000000000000000000000",

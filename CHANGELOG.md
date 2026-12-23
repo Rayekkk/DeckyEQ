@@ -27,7 +27,7 @@ All notable changes to DeckyEQ, newest first.
 **Presets**
 - **Legion Go 2** sets **Volume boost** to 9 dB only while it is chosen: another preset brings your own boost back,
   unless you moved it meanwhile, and a message says so each time. In a game's own sound it no longer changes the
-  boost, which every game shares.
+  boost, which every game shares, and its description says so.
 - **Save** also reaches the games and the everyday sound that use the preset without changes of their own. Before,
   they kept the old version and showed as edited, and saving there undid the newer change.
 - **Export your presets** without any saved preset says so instead of writing a file with only Flat in it.

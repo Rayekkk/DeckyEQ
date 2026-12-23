@@ -72,7 +72,7 @@ Also intended:
   number too large for a float (`1e999`) is such a reason, where 1.2.0 read it as infinity and refused what it was for.
 - `main`: choosing Legion Go 2 answers with a message about its Volume boost. Not in a case: another preset brings the
   user's own boost back (kept as `boost_before` in the settings), and in a game's own sound the boost stays; 1.2.0 left
-  it at 9 dB for everything.
+  it at 9 dB for everything. The preset's description says the latter; the cases leave those words out.
 - Not in a case: Save also gives the new version to the game and everyday sounds that play the preset unedited; 1.2.0
   left them on the old one.
 - Not in a case: turning a game's own sound off keeps it (`off` in the game's entry); 1.2.0 deleted it.
