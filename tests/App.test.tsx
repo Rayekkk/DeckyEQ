@@ -846,6 +846,23 @@ it("offers Save and Discard on the main screen only while the sound has unsaved 
   await waitFor(() => expect(engine.value.state.working.bass).toBe(3));
 });
 
+it("says a game's own sound is kept, and that Save changes a preset of yours everywhere", async () => {
+  const everywhere = "Save changes the preset for everything that uses it.";
+  for (const [selected, note] of [["mine", true], ["flat", false]] as const) {
+    const engine = new PreviewEngine();
+    engine.value.presets.push({ id: "mine", name: "Mine", eq: flatEQ() });
+    Object.assign(engine.value.state, { selected, scope: "7", games: { "7": { name: "Celeste" } } });
+    engine.value.game = { appid: "7", name: "Celeste" };
+    const { controller } = await setup(engine);
+    fireEvent.change(screen.getByRole("slider", { name: "Bass · below 120 Hz" }), { target: { value: "3" } });
+    await act(async () => { await controller.flush(); });
+    expect(screen.getByRole("heading", { name: "Kept for this game" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Unsaved changes" })).toBeNull();
+    expect(!!screen.queryByText(everywhere)).toBe(note);
+    cleanup();
+  }
+});
+
 it("saves an edited built-in preset as a new one from the main screen", async () => {
   const { controller, engine } = await setup();
   fireEvent.change(screen.getByRole("slider", { name: "Bass · below 120 Hz" }), { target: { value: "4" } });

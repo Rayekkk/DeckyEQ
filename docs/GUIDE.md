@@ -128,6 +128,8 @@ Exports go to `~/Documents/DeckyEQ/` and never overwrite an existing file.
 While a game runs, the main screen shows **Own sound for &lt;game&gt;**. Turn it on and the
 preset and slider changes you make from then on belong to that game only. When the game
 closes, your everyday sound returns; the game's sound comes back the next time it runs.
+Edits show as **Kept for this game**: you need no **Save** to keep them. **Save** changes the
+preset itself, for everything that uses it.
 
 **Volume boost** and the output settings stay the same for every game. **Presets → Games with
 their own sound** lists the games, each with a **Forget** button. Up to 200 games are kept.

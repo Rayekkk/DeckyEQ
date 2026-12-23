@@ -55,8 +55,9 @@ function MainPage({ page, open, focus }: { page: Page; open(section: Section): v
         disabled={locked} onChange={percent => change({ width: percent / 100 })} /></PanelSectionRow>
     </PanelSection>
     {/* Below the sliders that make the sound edited: appearing mid-drag must not move the slider being dragged. */}
-    {dirty && <PanelSection title="Unsaved changes">
-      <PanelSectionRow><ActionButton disabled={locked} onClick={page.save}>{page.preset.factory ? "Save as new…" : "Save"}</ActionButton></PanelSectionRow>
+    {dirty && <PanelSection title={own ? "Kept for this game" : "Unsaved changes"}>
+      <PanelSectionRow><ActionButton disabled={locked} onClick={page.save}
+        description={own && !page.preset.factory ? "Save changes the preset for everything that uses it." : undefined}>{page.preset.factory ? "Save as new…" : "Save"}</ActionButton></PanelSectionRow>
       <PanelSectionRow><ActionButton disabled={locked} onClick={page.discard}>Discard</ActionButton></PanelSectionRow>
     </PanelSection>}
     <PanelSection title="More">

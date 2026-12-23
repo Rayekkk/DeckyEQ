@@ -14,6 +14,10 @@ All notable changes to DeckyEQ, newest first.
 **Panel**
 - The message of an unexpected error no longer names an internal error type, also as the reason EQ paused.
 
+**Per-game sound**
+- A game's edited sound is titled **Kept for this game** instead of **Unsaved changes**, and **Save** says that it
+  changes the preset for everything that uses it.
+
 **Output**
 - With **Speakers only** off, its description says what that does: EQ stays on whatever is plugged into the chosen
   output, and other headphones or HDMI are chosen above it.
