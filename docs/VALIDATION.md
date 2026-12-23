@@ -31,8 +31,19 @@ the sound went to an empty virtual output (a null sink that stands in for headph
   the output went back to the speakers at the volume that was heard: 10%, or 5% with DeckyEQ at 50%, or muted with
   DeckyEQ muted. It was never higher on the way.
 - The panel and About, with the Stable and Beta channels, show what they should.
+- Update from 1.2.0 with Legion Go 2 chosen and a game's own sound: the settings file stayed the same byte for byte, with
+  the same preset and Volume boost.
+- Legion Go 2 set Volume boost to 9 dB and another preset brought back 3 dB; after the slider was moved to 5 dB it stayed
+  there. In Hollow Knight's own sound the boost stayed at 2 dB, and each message said so.
+- Save in the full-screen editor in Hollow Knight's own sound: the preset, the everyday sound and a second game's sound
+  that used it unedited all got the new version. The second game was entered by a command, not started. The main screen,
+  Presets and the full-screen editor all say what Save changes.
+- Hollow Knight's own sound turned off: it was still off and kept after the plugin was loaded again, and turning it on
+  brought back the same edits.
+- Exporting without a saved preset, and exporting or importing outside the home folder and `/run/media`, were refused.
 
-Not checked here: how it sounds, headphones plugged in while something plays, the 3.5 mm jack, Bluetooth and HDMI.
+Not checked here: a real microSD card or USB drive, how it sounds, headphones plugged in while something plays, the
+3.5 mm jack, Bluetooth and HDMI.
 
 ## 2.0.0 (2026-12-17): DeckyKit-RS v0.4.0
 
