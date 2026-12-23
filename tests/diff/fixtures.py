@@ -242,7 +242,7 @@ def main_case():
         r.game("", "", True),
         r("edit", {"eq": eq(bass=2)}),
         r.game("1145360", "Hades II\u0007", True),
-        r("own_sound", {"enabled": False, "appid": "1145360"}),
+        r("forget_game", {"appid": "1145360"}),  # in the game; 1.2.0 did the same for own_sound off
         r.game("1145360", "Hades", False),
         r("own_sound", {"enabled": True, "appid": "1145360"}),
         r.game("", "", True),

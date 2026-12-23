@@ -82,7 +82,7 @@ export class PreviewEngine implements Transport {
       state.games[game.appid] = { name: game.name };
       state.scope = game.appid;
     }
-    if (action === "own_sound" && game && !payload.enabled) { delete state.games[game.appid]; state.scope = ""; }
+    if (action === "own_sound" && game && !payload.enabled) { state.games[game.appid].off = true; state.scope = ""; }
     if (action === "forget_game") { delete state.games[payload.appid]; if (state.scope === payload.appid) state.scope = ""; }
     if (action === "import") value.presets.push({ id: crypto.randomUUID(), name: "Imported preview", eq: flatEQ() });
     value.dirty = !sameEQ(state.working, selected().eq);

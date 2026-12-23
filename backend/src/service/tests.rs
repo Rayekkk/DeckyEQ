@@ -608,6 +608,48 @@ fn a_game_sound_is_for_the_game_shown_and_can_be_forgotten_from_outside_it() {
 }
 
 #[test]
+fn a_game_sound_switched_off_is_kept_until_it_is_switched_on_or_forgotten() {
+    let dir = Scratch::new();
+    let service = service(dir.path());
+    block_on(async {
+        let s = &service;
+        let own = |enabled: bool| act(s, "own_sound", json!({"enabled": enabled, "appid": "730"}));
+        let plays = |scope: &str, eq: Value| {
+            assert_eq!(
+                (&data(s)["scope"], &data(s)["working"]),
+                (&json!(scope), &eq)
+            );
+        };
+        play(s, "730").await;
+        own(false).await; // Never on: nothing to keep.
+        assert_eq!(data(s)["games"], json!({}));
+        own(true).await;
+        act(s, "edit", json!({"eq": bass(5.0)})).await;
+        let answer = own(false).await;
+        let shown = json!({"730": {"name": "Game", "off": true}});
+        assert_eq!(answer["state"]["state"]["games"], shown);
+        plays("", flat_eq());
+        // Off for its next runs and over a restart too.
+        play(s, "").await;
+        play(s, "730").await;
+        plays("", flat_eq());
+        assert_eq!(on_disk(dir.path())["games"]["730"]["off"], json!(true));
+        assert_eq!(State::read(&on_disk(dir.path())).unwrap(), s.data());
+        act(s, "edit", json!({"eq": bass(1.0)})).await; // The everyday sound.
+
+        let answer = own(true).await;
+        let shown = json!({"730": {"name": "Game"}});
+        assert_eq!(answer["state"]["state"]["games"], shown);
+        plays("730", bass(5.0));
+        own(false).await;
+        plays("", bass(1.0));
+        act(s, "forget_game", json!({"appid": "730"})).await;
+        plays("", bass(1.0));
+        assert_eq!(data(s)["games"], json!({}));
+    });
+}
+
+#[test]
 fn an_exported_preset_comes_back_and_a_bad_file_changes_nothing() {
     let dir = Scratch::new();
     let home = dk::fs::realpath(dir.path()).join("home");

@@ -416,6 +416,8 @@ pub struct Game {
     pub name: String,
     /// Its sound when it last ended; while it runs, [`State::sound`] is newer.
     pub sound: Sound,
+    /// Switched off: the sound is kept, the game plays the everyday one.
+    pub off: bool,
     /// Keys of the settings file this version does not know.
     rest: Map<String, Value>,
 }
@@ -426,6 +428,7 @@ impl Game {
             appid,
             name,
             sound,
+            off: false,
             rest: Map::new(),
         }
     }
@@ -580,7 +583,8 @@ impl State {
                     };
                     let name = game_name(text(game, "name").unwrap_or_default(), true)?;
                     Ok(Game {
-                        rest: unknown(map, &["name", "selected", "working"]),
+                        off: map.get("off") == Some(&json!(true)),
+                        rest: unknown(map, &["name", "selected", "working", "off"]),
                         ..Game::new(appid.clone(), name, Sound::read(game, legacy, &ids)?)
                     })
                 })
@@ -634,8 +638,11 @@ impl State {
         }
         if !self.games.is_empty() {
             let games = self.games.iter().map(|game| {
-                let sound = json!({"name": game.name, "selected": game.sound.selected,
-                                   "working": game.sound.working.portable()});
+                let mut sound = json!({"name": game.name, "selected": game.sound.selected,
+                                       "working": game.sound.working.portable()});
+                if game.off {
+                    sound["off"] = json!(true);
+                }
                 (game.appid.clone(), with_unknown(sound, &game.rest))
             });
             state["games"] = Value::Object(games.collect());

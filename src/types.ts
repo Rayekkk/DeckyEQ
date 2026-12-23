@@ -20,8 +20,9 @@ export interface Settings {
   selected: string; working: EQ;
   /** "" for the everyday sound, or the app id of the running game whose own sound is active. */
   scope: string;
-  /** The games with their own sound; the backend keeps their sounds, the panel needs the names. */
-  games: Record<string, { name: string }>;
+  /** The games with their own sound; the backend keeps their sounds, the panel needs the names.
+   *  `off`: the sound is kept, the game plays the everyday one. */
+  games: Record<string, { name: string; off?: boolean }>;
 }
 export interface Output { name: string; description: string; port: string; speaker: boolean }
 export interface Snapshot {

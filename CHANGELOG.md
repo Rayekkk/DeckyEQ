@@ -15,6 +15,8 @@ All notable changes to DeckyEQ, newest first.
 - The message of an unexpected error no longer names an internal error type, also as the reason EQ paused.
 
 **Per-game sound**
+- Turning **Own sound** off keeps the game's sound for when you turn it on again. Only **Forget** in **Presets** deletes
+  it. Going back to 1.2.0 would turn it on again.
 - A game's edited sound is titled **Kept for this game** instead of **Unsaved changes**, and **Save** says that it
   changes the preset for everything that uses it.
 

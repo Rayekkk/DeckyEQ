@@ -129,7 +129,8 @@ While a game runs, the main screen shows **Own sound for &lt;game&gt;**. Turn it
 preset and slider changes you make from then on belong to that game only. When the game
 closes, your everyday sound returns; the game's sound comes back the next time it runs.
 Edits show as **Kept for this game**: you need no **Save** to keep them. **Save** changes the
-preset itself, for everything that uses it.
+preset itself, for everything that uses it. Turn **Own sound** off and the game plays your everyday
+sound; its own is kept for when you turn it on again.
 
 **Volume boost** and the output settings stay the same for every game. **Presets → Games with
 their own sound** lists the games, each with a **Forget** button. Up to 200 games are kept.
@@ -355,8 +356,8 @@ slider edits apply to that game only. The everyday sound is kept aside and retur
 the game closes; the game's sound returns when it runs again, changed live like a
 preset switch. If that switch fails, a message says so and the panel retries; turning
 the toggle on again uses the game's saved sound, never overwrites it. Turning the
-toggle off, or **Forget** under **Presets › Games with their own sound**, deletes the
-game's sound and goes back to the everyday one. Deleting a preset keeps the sounds of
+toggle off goes back to the everyday sound and keeps the game's (`off` in its entry), also for its next runs.
+**Forget** under **Presets › Games with their own sound** deletes it. Deleting a preset keeps the sounds of
 games that are not running as edited Flat; the sound playing now returns to Flat.
 Volume boost, the output and speakers-only bypass are global. Up to 200 games are
 kept; they live in `settings.json` (`games`, `scope`, `outside`). After a crash or

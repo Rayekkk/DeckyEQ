@@ -542,17 +542,17 @@ it("puts a dropdown back when the backend refuses the pick: Steam's keeps showin
   expect(perform.mock.calls.map(call => call[0])).toEqual(["select", "output"]);
 });
 
-it("redraws only the toggle whose change was cancelled, so the others keep their place", async () => {
+it("redraws only the toggle whose change was refused, so the others keep their place", async () => {
   const engine = new PreviewEngine();
   Object.assign(engine.value, { game: { appid: "7", name: "Celeste" } });
   engine.value.state.games["7"] = { name: "Celeste" };
   engine.value.state.scope = "7";
-  await setup(engine);
+  const { perform } = await setup(engine);
   expect(screen.getByText("Sound changes apply to this game only. The preset library is shared.")).toBeTruthy();
   const enable = screen.getByRole("switch", { name: "Enable EQ" });
   const own = screen.getByRole("switch", { name: "Own sound for Celeste" });
+  perform.mockImplementationOnce(async () => ({ ok: false, error: "Refused", state: await engine.status() }));
   fireEvent.click(own);
-  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(own.isConnected).toBe(false));
   expect((screen.getByRole("switch", { name: "Own sound for Celeste" }) as HTMLInputElement).checked).toBe(true);
   expect(enable.isConnected).toBe(true);
@@ -1086,7 +1086,7 @@ it("puts the sliders first on the Equalizer page, Five sliders after Input level
   expect(screen.queryByText(/neighbouring/)).toBeNull();
 });
 
-it("has no card line repeating the Own sound switch, and one Forget dialog for a game's sound", async () => {
+it("keeps a game's sound when Own sound is turned off, and forgets it only from Presets", async () => {
   const engine = new PreviewEngine();
   Object.assign(engine.value, { game: { appid: "7", name: "Celeste" } });
   engine.value.state.games["7"] = { name: "Celeste" };
@@ -1098,8 +1098,15 @@ it("has no card line repeating the Own sound switch, and one Forget dialog for a
     expect(dialog.textContent).toContain("The game uses your everyday sound again.");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   };
-  fireEvent.click(screen.getByRole("switch", { name: "Own sound for Celeste" }));
-  await forget();
+  const own = () => screen.getByRole("switch", { name: "Own sound for Celeste" }) as HTMLInputElement;
+  fireEvent.click(own());
+  await screen.findByText("This game uses your everyday sound. Its own is kept for when you turn this on.");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(own().checked).toBe(false);
+  await waitFor(() => expect(own().disabled).toBe(false));
+  fireEvent.click(own());
+  await screen.findByText("Sound changes apply to this game only. The preset library is shared.");
+  await waitFor(() => expect(own().disabled).toBe(false));
   open("Presets");
   fireEvent.click(button("Forget Celeste"));
   await forget();

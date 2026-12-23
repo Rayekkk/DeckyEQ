@@ -17,9 +17,9 @@ import { ActionButton, colors, confirmAction, detailsRows, infoRow, openWindow, 
 const FORGET = "Its own sound settings are deleted. The game uses your everyday sound again.";
 
 function MainPage({ page, open, focus }: { page: Page; open(section: Section): void; focus: Section | null }) {
-  const { snapshot: { state, audio, presets, dirty, version, game }, locked, change, select, controller, confirm } = page;
+  const { snapshot: { state, audio, presets, dirty, version, game }, locked, change, select, controller } = page;
   const own = !!game && state.scope === game.appid;
-  const saved = !!game && game.appid in state.games;
+  const saved = game ? state.games[game.appid] : undefined;
   const eq = state.working;
   const adjusted = eq.bands.filter((_, i) => shown(eq, i).gain !== 0).length;
   const output = audio.outputs.find(o => o.name === state.target)?.description || (state.target ? "Disconnected output" : "No output chosen");
@@ -35,10 +35,9 @@ function MainPage({ page, open, focus }: { page: Page; open(section: Section): v
         onChange={boost => controller.edit(cloneEQ(eq), boost)} /></PanelSectionRow>
       {game && <PanelSectionRow><ToggleField key={page.resets.own} label={`Own sound for ${game.name}`} checked={own} disabled={locked}
         description={own ? "Sound changes apply to this game only. The preset library is shared."
-          : saved ? "Its saved sound could not be applied. Turn on to try again." : "This game uses your everyday sound."}
-        onChange={enabled => enabled ? page.run("own_sound", { enabled, appid: game.appid }, "own")
-          : confirm(`Forget the sound for ${game.name}?`, FORGET,
-            () => page.run("own_sound", { enabled, appid: game.appid }, "own"), "Forget", true, "own")} /></PanelSectionRow>}
+          : saved?.off ? "This game uses your everyday sound. Its own is kept for when you turn this on."
+            : saved ? "Its saved sound could not be applied. Turn on to try again." : "This game uses your everyday sound."}
+        onChange={enabled => page.run("own_sound", { enabled, appid: game.appid }, "own")} /></PanelSectionRow>}
       <PanelSectionRow><DropdownItem key={page.resets.preset} label="Preset" layout="below" childrenContainerWidth="max"
         rgOptions={presetOptions(presets)}
         selectedOption={state.selected} disabled={locked} onChange={option => select(option.data)} /></PanelSectionRow>

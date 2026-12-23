@@ -575,7 +575,13 @@ impl Service {
         let headroom = headroom(&data.sound.working);
         let games = data.games.iter();
         let games: Map<String, Value> = games
-            .map(|game| (game.appid.clone(), json!({"name": game.name})))
+            .map(|game| {
+                let mut shown = json!({"name": game.name});
+                if game.off {
+                    shown["off"] = json!(true);
+                }
+                (game.appid.clone(), shown)
+            })
             .collect();
         let presets: Vec<Value> = data.all_presets().map(Preset::json).collect();
         json!({"version": self.version, "revision": self.revision.get(),
@@ -623,7 +629,7 @@ impl Service {
         // The game's own sound, or the everyday one.
         let own = game
             .as_ref()
-            .filter(|g| self.data.borrow().game(&g.appid).is_some());
+            .filter(|g| self.data.borrow().game(&g.appid).is_some_and(|g| !g.off));
         let scope = own.map(|g| g.appid.clone()).unwrap_or_default();
         if self.data.borrow().scope != scope {
             let mut updated = self.data();
@@ -1038,8 +1044,11 @@ impl Service {
                         state.games.push(Game::new(game.appid, game.name, sound));
                     }
                     state.switch_scope(&appid);
-                } else if own {
-                    state.forget(&appid);
+                } else if state.scope == appid {
+                    state.switch_scope("");
+                }
+                if let Some(game) = state.games.iter_mut().find(|g| g.appid == appid) {
+                    game.off = !enabled;
                 }
             }
             Action::ForgetGame { appid } => {
