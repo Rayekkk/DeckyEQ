@@ -595,6 +595,12 @@ fn a_game_gets_its_own_sound_and_gives_the_everyday_one_back() {
     );
 }
 
+/// The volume in a journal of version 1 or 2.
+fn old_volume() -> Value {
+    json!({"target": SPEAKER, "serial": "7", "original": {"values": [10000, 10000], "mute": false},
+           "last": {"values": [20000, 20000], "mute": false}})
+}
+
 #[test]
 fn the_1_0_journal_gives_back_the_volume_and_the_output() {
     session(
@@ -602,15 +608,41 @@ fn the_1_0_journal_gives_back_the_volume_and_the_output() {
         |s| async move {
             s.audio.borrow_mut().sinks[0] = sink(SPEAKER, 1, "analog-output-speaker", UNITY_VOLUME);
             s.audio.borrow_mut().default = LEGACY_SINK_NAME.into();
-            let level = json!({"values": [20000, 20000], "mute": false});
             s.owe(
-                json!({"version": 2, "previous": SPEAKER, "volume_committed": true,
-                       "volume": {"target": SPEAKER, "serial": "7", "original": level, "last": level}}),
+                json!({"version": 2, "previous": SPEAKER, "volume_committed": true, "volume": old_volume()}),
             );
             s.service.runtime.recover().await.unwrap();
             assert_eq!(s.level(0), 20000);
             assert_eq!(s.audio.borrow().default, SPEAKER);
             assert!(!s.journal().exists());
+
+            // Nothing is owed any more, so no tool runs.
+            let calls = s.audio.borrow().calls;
+            s.service.runtime.recover().await.unwrap();
+            assert_eq!(s.audio.borrow().calls, calls);
+        },
+    );
+}
+
+#[test]
+fn a_volume_1_0_was_still_changing_comes_back_and_one_changed_since_stays() {
+    session(
+        |_| {},
+        |s| async move {
+            // Not at 100%, where 1.0 held it once it was done ("committed").
+            for (journal, volume) in [
+                (json!({"version": 1}), 10000),
+                (json!({"version": 2, "volume_committed": false}), 10000),
+                (json!({"version": 2, "volume_committed": true}), 45864),
+            ] {
+                s.audio.borrow_mut().sinks[0] = sink(SPEAKER, 1, "analog-output-speaker", 45864);
+                let mut owed = journal.clone();
+                owed["volume"] = old_volume();
+                s.owe(owed);
+                s.service.runtime.recover().await.unwrap();
+                assert_eq!(s.level(0), volume, "{journal}");
+                assert!(!s.journal().exists());
+            }
         },
     );
 }
