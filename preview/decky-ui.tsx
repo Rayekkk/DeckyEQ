@@ -44,7 +44,8 @@ export function DropdownItem({ label, description, selectedOption, rgOptions, on
 }
 export const TextField = ({ label, value, onChange, disabled, focusOnMount }: any) => <label className="preview-text">{label}<input aria-label={label} value={value} onChange={onChange} disabled={disabled} autoFocus={focusOnMount} /></label>;
 export const Spinner = () => <div className="preview-spinner" role="progressbar" aria-label="Loading" />;
-export const ButtonItem = ({ children, onClick, disabled }: any) => <button className="preview-button" onClick={onClick} disabled={disabled}>{children}</button>;
+export const ButtonItem = ({ children, description, onClick, disabled }: any) => <>
+  <button className="preview-button" onClick={onClick} disabled={disabled}>{children}</button>{description && <small>{description}</small>}</>;
 // Keys stand in for the gamepad: Enter A, Escape B, arrows the D-pad, z/c LT/RT, x X, y Y.
 const pad: Record<string, GamepadButton> = { Enter: GamepadButton.OK, Escape: GamepadButton.CANCEL, ArrowUp: GamepadButton.DIR_UP,
   ArrowDown: GamepadButton.DIR_DOWN, ArrowLeft: GamepadButton.DIR_LEFT, ArrowRight: GamepadButton.DIR_RIGHT,

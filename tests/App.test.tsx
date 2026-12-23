@@ -859,7 +859,11 @@ it("says a game's own sound is kept, and that Save changes a preset of yours eve
     expect(screen.getByRole("heading", { name: "Kept for this game" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Unsaved changes" })).toBeNull();
     expect(!!screen.queryByText(everywhere)).toBe(note);
-    cleanup();
+    open("Presets");
+    expect(!!screen.queryByText(everywhere)).toBe(note);
+    back();
+    expect(!!within(await openFull()).queryByText(everywhere)).toBe(note);
+    cleanup(); document.querySelectorAll(".preview-modal-host").forEach(e => e.remove());
   }
 });
 

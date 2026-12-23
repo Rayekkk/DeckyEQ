@@ -15,6 +15,8 @@ import { boostNote, FileUI, GainSlider, iconPaths, nameError, NameModal, Page,
 import { ActionButton, colors, confirmAction, detailsRows, infoRow, openWindow, PageHeader, PageShell, SectionLink, staleNote, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
 
 const FORGET = "Its own sound settings are deleted. The game uses your everyday sound again.";
+/** Under every Save of a preset of yours while a game's own sound is edited. */
+const SAVE_REACHES = "Save changes the preset for everything that uses it.";
 
 function MainPage({ page, open, focus }: { page: Page; open(section: Section): void; focus: Section | null }) {
   const { snapshot: { state, audio, presets, dirty, version, game }, locked, change, select, controller } = page;
@@ -56,7 +58,7 @@ function MainPage({ page, open, focus }: { page: Page; open(section: Section): v
     {/* Below the sliders that make the sound edited: appearing mid-drag must not move the slider being dragged. */}
     {dirty && <PanelSection title={own ? "Kept for this game" : "Unsaved changes"}>
       <PanelSectionRow><ActionButton disabled={locked} onClick={page.save}
-        description={own && !page.preset.factory ? "Save changes the preset for everything that uses it." : undefined}>{page.preset.factory ? "Save as new…" : "Save"}</ActionButton></PanelSectionRow>
+        description={own && !page.preset.factory ? SAVE_REACHES : undefined}>{page.preset.factory ? "Save as new…" : "Save"}</ActionButton></PanelSectionRow>
       <PanelSectionRow><ActionButton disabled={locked} onClick={page.discard}>Discard</ActionButton></PanelSectionRow>
     </PanelSection>}
     <PanelSection title="More">
@@ -115,7 +117,7 @@ function PresetsPage({ page, pick }: { page: Page; pick(kind: "import" | "export
     <PanelSection title={`${preset.name}${snapshot.dirty ? " · edited" : ""}`}>
       {preset.description && infoRow("About this preset", preset.description)}
       {snapshot.dirty && !preset.factory && <PanelSectionRow><ActionButton disabled={locked}
-        onClick={() => run("save")}>Save</ActionButton></PanelSectionRow>}
+        description={snapshot.state.scope ? SAVE_REACHES : undefined} onClick={() => run("save")}>Save</ActionButton></PanelSectionRow>}
       {snapshot.dirty && <PanelSectionRow><ActionButton disabled={locked}
         onClick={page.discard}>Discard</ActionButton></PanelSectionRow>}
       <PanelSectionRow><ActionButton disabled={locked}
@@ -208,7 +210,8 @@ function FullEditor({ controller, page, closeModal }: { controller: Controller; 
         <CurveGraph fullscreen eq={state.working} five={five} disabled={locked} selected={band} select={setBand} edit={controller.edit} />
       </div>
       <div role={view.error ? "alert" : "status"} style={{ fontSize: 14, color: view.error ? colors.error : colors.muted }}>
-        {dirty ? "Edited · " : ""}{view.error || (view.saving ? "Applying…" : audio.message)}</div>
+        {dirty ? "Edited · " : ""}{view.error || (view.saving ? "Applying…" : audio.message)}
+        {dirty && state.scope && !preset.factory && <div>{SAVE_REACHES}</div>}</div>
     </DialogBody>
     <DialogFooter style={{ margin: 0, padding: 0, flexShrink: 0 }}>
       <Focusable flow-children="row" style={{ display: "flex", gap: 12, width: "100%" }}>
