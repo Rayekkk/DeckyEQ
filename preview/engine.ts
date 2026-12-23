@@ -54,6 +54,8 @@ export class PreviewEngine implements Transport {
     const builtIn = { save: "Built-in presets are read-only. Use Save as new… to keep your changes.",
       rename: "Built-in presets cannot be renamed.", delete: "Built-in presets cannot be deleted." }[action];
     if (builtIn && selected().factory) return refuse(builtIn);
+    if (action === "export" && payload.all && value.presets.every(p => p.factory))
+      return refuse("You have no saved presets yet. Save one first, or use Export this sound.");
     let message: string | null = null;
     if (action === "edit") { state.working = cloneEQ(payload.eq); if ("boost" in payload) { state.boost = payload.boost; this.boostBefore = undefined; } }
     if (action === "enable") state.enabled = payload.enabled;

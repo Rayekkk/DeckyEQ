@@ -732,12 +732,13 @@ impl State {
     pub fn export(&self, all: bool) -> Result<Value, Error> {
         let entry = |name: &str, eq: &EqSettings| json!({"name": name, "eq": eq.portable()});
         if all {
-            // A bank contains the saved library; include Flat so an empty library is portable too.
-            let library = match self.presets.is_empty() {
-                true => &BUILTINS[..1],
-                false => &self.presets,
-            };
-            let presets: Vec<Value> = library.iter().map(|p| entry(&p.name, &p.eq)).collect();
+            if self.presets.is_empty() {
+                return Err(Error::refusal(
+                    "You have no saved presets yet. Save one first, or use Export this sound.",
+                ));
+            }
+            let presets = self.presets.iter().map(|p| entry(&p.name, &p.eq));
+            let presets: Vec<Value> = presets.collect();
             return Ok(
                 json!({"format": "deckyeq-bank", "version": SCHEMA_VERSION, "presets": presets}),
             );

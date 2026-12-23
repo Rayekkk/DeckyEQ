@@ -80,7 +80,8 @@ Also intended:
   dropped them at the first change. In `outside`, the everyday sound kept while a game's plays, they are still dropped.
   A number below 0.0001 is written `0.00001` instead of `1e-05`, in the settings and in the filter's controls: the same
   number.
-- Not in a case: an export of Flat, Clear voices or More bass as they are, or of all presets while there are none,
+- Not in a case: an export of all presets while there are none is refused; 1.2.0 wrote a file with Flat.
+- Not in a case: an export of Flat, Clear voices or More bass as they are
   writes a band's `type` before its `frequency`; 1.2.0 wrote it last there and first elsewhere. The values are the same.
 
 Every other answer and file is identical.

@@ -664,6 +664,8 @@ fn an_exported_preset_comes_back_and_a_bad_file_changes_nothing() {
         act(s, "import", json!({"path": path})).await; // Into an empty library.
         assert_eq!(data(s)["presets"][0]["eq"], flat_eq());
         s.data.borrow_mut().presets.clear();
+        let none = "You have no saved presets yet. Save one first, or use Export this sound.";
+        refused(s, "export", json!({"all": true}), none).await;
 
         act(s, "edit", json!({"eq": bass(2.0)})).await;
         act(s, "save_as", json!({"name": "Warm"})).await;

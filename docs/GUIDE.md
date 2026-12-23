@@ -337,7 +337,7 @@ leaves the boost alone and a message names the one it is tuned for.
 
 **Export this sound** includes the current draft, even if it has not been
 saved to a named preset. **Export your presets** includes the saved user
-presets, not the draft. An empty library exports Flat. Default exports go to
+presets, not the draft. Without saved presets it is refused. Default exports go to
 `~/Documents/DeckyEQ/`; a second export with the same name gets a numeric suffix
 and never overwrites an existing file. All of these sit under **Show import or export**,
 which also offers another export folder.
