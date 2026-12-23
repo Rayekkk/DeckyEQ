@@ -157,6 +157,7 @@ fn a_failed_draft_save_sets_the_warning_and_keeps_the_edit() {
     std::fs::create_dir_all(blocked.join("x")).unwrap();
     service.store.borrow_mut().path = blocked;
     service.draft_dirty.set(true);
+    service.edited.set(true);
     service.save_draft();
     let warning = service.store.borrow().warning.clone().unwrap();
     assert!(warning.starts_with(DRAFT_WARNING), "{warning}");

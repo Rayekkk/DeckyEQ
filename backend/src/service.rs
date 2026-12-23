@@ -162,10 +162,14 @@ pub struct Service {
     owed: Cell<bool>,
     /// The audio session has answered a rescan; until then (at boot) an outage is "Connecting…".
     answered: Cell<bool>,
-    /// Pending save of slider edits; any other change saves at once.
+    /// Pending save of slider edits and game switches; any other change saves at once.
     draft_task: RefCell<Option<JoinHandle<()>>>,
-    /// Slider edits not yet on disk, also after a failed save.
+    /// Slider edits and game switches not yet on disk, also after a failed save.
     draft_dirty: Cell<bool>,
+    /// Among them are the user's own edits, not only a game switch, which a restart does not need.
+    edited: Cell<bool>,
+    /// The last save failed: its reason is logged once, not at every retry.
+    save_failed: Cell<bool>,
     game: RefCell<Option<RunningGame>>,
     /// The revision the last game switch produced: older edits are refused for it.
     switched: Cell<i64>,
@@ -207,6 +211,8 @@ impl Service {
             answered: Cell::new(false),
             draft_task: RefCell::new(None),
             draft_dirty: Cell::new(false),
+            edited: Cell::new(false),
+            save_failed: Cell::new(false),
             game: RefCell::new(None),
             switched: Cell::new(0),
         }))
@@ -818,7 +824,7 @@ impl Service {
                 self.draft_dirty.set(true);
                 guard = None;
                 self.write(updated.clone()).await?;
-                self.forget_draft_warning();
+                self.saved();
             }
             Ok(())
         };
@@ -861,6 +867,9 @@ impl Service {
             return Err(Error::refusal(shown(&e)));
         }
         drop(guard);
+        if !backup && updated.scope == old.scope {
+            self.edited.set(true); // Not a game switch.
+        }
         *self.data.borrow_mut() = updated;
         self.revision.set(self.revision.get() + 1);
         self.cancel_draft();
@@ -906,18 +915,23 @@ impl Service {
 
     fn draft_saved(&self, saved: Result<(), Error>) {
         if let Err(e) = saved {
-            let warning = format!("{DRAFT_WARNING}{}", shown(&e));
-            if self.store.borrow().warning.as_deref() != Some(warning.as_str()) {
-                warn!("{DRAFT_WARNING}{}", e.message()); // Each later slider edit tries again: log once.
+            if !self.save_failed.replace(true) {
+                warn!("Saving the settings failed: {}", e.message());
             }
-            self.store.borrow_mut().warning = Some(warning);
+            if self.edited.get() {
+                let warning = format!("{DRAFT_WARNING}{}", shown(&e));
+                self.store.borrow_mut().warning = Some(warning);
+            }
             return; // Still dirty: the monitor's next pass, the next edit or close() tries again.
         }
         self.draft_dirty.set(false);
-        self.forget_draft_warning();
+        self.saved();
     }
 
-    fn forget_draft_warning(&self) {
+    /// Everything is on disk: nothing is left to warn about.
+    fn saved(&self) {
+        self.edited.set(false);
+        self.save_failed.set(false);
         let warning = &mut self.store.borrow_mut().warning;
         warning.take_if(|w| w.starts_with(DRAFT_WARNING));
     }

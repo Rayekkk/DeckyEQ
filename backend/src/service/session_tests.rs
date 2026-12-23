@@ -1276,18 +1276,31 @@ fn a_full_disk_keeps_no_game_from_its_sound_and_is_tried_again() {
             let blocked = s.dir.path().join("blocked");
             std::fs::create_dir_all(blocked.join("x")).unwrap();
             let path = std::mem::replace(&mut s.service.store.borrow_mut().path, blocked);
+            // Nothing was edited, so no message about edits takes the place of the notice.
+            s.service.store.borrow_mut().warning = Some("Recovered".into());
             for (appid, eq) in [("", bass(4.0)), ("730", bass(-2.0)), ("", bass(4.0))] {
                 let answer = s.play(appid).await;
                 assert_eq!(answer["ok"], json!(true), "{answer}");
                 s.until("a failed save", || {
-                    s.service.draft_task.borrow().is_none()
-                        && s.service.store.borrow().warning.is_some()
+                    s.service.draft_task.borrow().is_none() && s.service.save_failed.get()
                 })
                 .await;
+                let warning = s.service.store.borrow().warning.clone();
+                assert_eq!(warning.as_deref(), Some("Recovered"));
                 assert!(s.plays(&eq), "{appid}");
                 assert_eq!(s.data()["scope"], json!(appid));
             }
             assert_eq!(s.saved()["scope"], json!("730"));
+
+            // An edit that is not saved is named, also after another switch.
+            s.act("edit", json!({"eq": bass(1.0)})).await;
+            for appid in ["", "730"] {
+                s.play(appid).await;
+                s.until("a failed save", || s.service.draft_task.borrow().is_none())
+                    .await;
+                let warning = s.service.store.borrow().warning.clone().unwrap();
+                assert!(warning.starts_with(DRAFT_WARNING), "{warning}");
+            }
 
             // With space again, the monitor's pass saves it, without another change.
             s.service.store.borrow_mut().path = path;
@@ -1724,7 +1737,7 @@ fn the_log_names_changes_and_failures_once() {
         ("Reconnecting EQ failed: ", 1),
         ("The DeckyEQ audio monitor failed: Bug: ", 1),
         ("The DeckyEQ audio monitor failed: Other: ", 2),
-        (DRAFT_WARNING, 1),
+        ("Saving the settings failed: ", 1),
     ] {
         assert_eq!(log.matches(line).count(), times, "{line}\n{log}");
     }
