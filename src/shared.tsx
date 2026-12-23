@@ -66,19 +66,19 @@ export function NameModal({ title, initial, ok, error, onSubmit, closeModal }:
 }
 
 /** Runs a backend action; a failure is also toasted, as the panel's message may be out of view.
- *  `toggle` names the control to redraw when it is refused (or redraws it). */
-export type Run = (action: string, payload?: Record<string, unknown>, toggle?: Redraw) => void;
-/** Steam's toggles and dropdowns keep showing what was picked until they are redrawn from the state. */
-export type Toggle = "enable" | "own" | "speakers" | "preset" | "output";
-export type Redraw = Toggle | (() => void);
+ *  `dropdown` names the one to redraw when it is refused (or redraws it). Resolves once the panel shows the outcome. */
+export type Run = (action: string, payload?: Record<string, unknown>, dropdown?: Redraw) => Promise<void>;
+/** Steam's dropdowns keep showing what was picked until they are redrawn from the state. */
+export type Dropdown = "preset" | "output";
+export type Redraw = Dropdown | (() => void);
 
 /** What every page needs from the panel: the confirmed state and how to change it. */
 export interface Page {
   controller: Controller; snapshot: Snapshot; preset: Preset; locked: boolean; run: Run;
   change(patch: Partial<EQ>): void;
   bandChange(index: number, patch: Partial<Band>): void;
-  /** Asks first (UI.md §6): `ok` repeats the verb; `toggle` is redrawn when the dialog is cancelled. */
-  confirm(heading: string, description: string, action: () => void, ok: string, destructive?: boolean, toggle?: Redraw): void;
+  /** Asks first (UI.md §6): `ok` repeats the verb; `dropdown` is redrawn when the dialog is cancelled. */
+  confirm(heading: string, description: string, action: () => void, ok: string, destructive?: boolean, dropdown?: Redraw): void;
   /** Switches preset; `redraw` puts a dropdown other than the panel's back when the switch is cancelled or refused. */
   select(id: string, redraw?: () => void): void;
   /** Asks for a preset name in a dialog, then saves as new or renames. */
@@ -86,8 +86,8 @@ export interface Page {
   /** Keeps the unsaved changes: in this preset, or for a built-in one as a new preset. */
   save(): void;
   discard(): void;
-  /** Per control, changes when its change was cancelled or refused: Steam's control redraws from the state. */
-  resets: Record<Toggle, number>;
+  /** Per dropdown, changes when its pick was cancelled or refused: Steam's dropdown redraws from the state. */
+  resets: Record<Dropdown, number>;
   /** Five sliders instead of ten (this device's preference). */
   five: boolean;
   /** The main screen's curve, editable. */

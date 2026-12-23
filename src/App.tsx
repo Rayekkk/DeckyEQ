@@ -10,9 +10,9 @@ import { CurveDialog } from "@rayek/deckykit/frontend/curve";
 import { CurveGraph } from "./editor";
 import { bandHz, pairs, setFiveBands, shown, useFiveBands, withBand, withPairGain } from "./pairs";
 import { cloneEQ, db, formatHz, limits, Output } from "./types";
-import { boostNote, FileUI, GainSlider, iconPaths, nameError, NameModal, Page,
-  phases, POLL_MS, presetOptions, Redraw, Run, Section, styles, titles, Toggle } from "./shared";
-import { ActionButton, colors, confirmAction, detailsRows, infoRow, openWindow, PageHeader, PageShell, SectionLink, staleNote, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
+import { boostNote, Dropdown, FileUI, GainSlider, iconPaths, nameError, NameModal, Page,
+  phases, POLL_MS, presetOptions, Redraw, Run, Section, styles, titles } from "./shared";
+import { ActionButton, colors, confirmAction, detailsRows, infoRow, openWindow, PageHeader, PageShell, SectionLink, staleNote, statusPlaceholder, Switch } from "@rayek/deckykit/frontend/ui";
 
 const FORGET = "Its own sound settings are deleted. The game uses your everyday sound again.";
 /** Under every Save of a preset of yours while a game's own sound is edited. */
@@ -29,17 +29,17 @@ function MainPage({ page, open, focus }: { page: Page; open(section: Section): v
   const games = Object.keys(state.games).length;
   return <>
     <PanelSection>
-      <PanelSectionRow><ToggleField key={page.resets.enable} label="Enable EQ" checked={state.enabled}
-        disabled={locked || (!audio.supported && !state.enabled)} onChange={enabled => page.run("enable", { enabled }, "enable")} /></PanelSectionRow>
+      <PanelSectionRow><Switch label="Enable EQ" checked={state.enabled}
+        disabled={locked || (!audio.supported && !state.enabled)} onChange={enabled => page.run("enable", { enabled })} /></PanelSectionRow>
       <PanelSectionRow><SliderField label="Volume boost" value={state.boost} min={limits.boost[0]} max={limits.boost[1]}
         step={0.5} resetValue={0} showValue valueSuffix=" dB" disabled={locked}
         description={boostNote(state)}
         onChange={boost => controller.edit(cloneEQ(eq), boost)} /></PanelSectionRow>
-      {game && <PanelSectionRow><ToggleField key={page.resets.own} label={`Own sound for ${game.name}`} checked={own} disabled={locked}
+      {game && <PanelSectionRow><Switch label={`Own sound for ${game.name}`} checked={own} disabled={locked}
         description={own ? "Sound changes apply to this game only. The preset library is shared."
           : saved?.off ? "This game uses your everyday sound. Its own is kept for when you turn this on."
             : saved ? "Its saved sound could not be applied. Turn on to try again." : "This game uses your everyday sound."}
-        onChange={enabled => page.run("own_sound", { enabled, appid: game.appid }, "own")} /></PanelSectionRow>}
+        onChange={enabled => page.run("own_sound", { enabled, appid: game.appid })} /></PanelSectionRow>}
       <PanelSectionRow><DropdownItem key={page.resets.preset} label="Preset" layout="below" childrenContainerWidth="max"
         rgOptions={presetOptions(presets)}
         selectedOption={state.selected} disabled={locked} onChange={option => select(option.data)} /></PanelSectionRow>
@@ -169,10 +169,10 @@ function OutputPage({ page }: { page: Page }) {
         strDefaultLabel="Choose an output"
         rgOptions={[...audio.outputs.map(output => ({ data: output.name, label: outputLabel(output, audio.outputs) })), ...disconnected]}
         onChange={option => run("output", { target: option.data, speakers_only: state.speakers_only }, "output")} /></PanelSectionRow>
-      <PanelSectionRow><ToggleField key={page.resets.speakers} label="Speakers only" checked={state.speakers_only} disabled={locked}
+      <PanelSectionRow><Switch label="Speakers only" checked={state.speakers_only} disabled={locked}
         description={state.speakers_only ? "No EQ on headphones, HDMI or Bluetooth."
           : "EQ stays on whatever is plugged into the output above. For other headphones or HDMI, choose them there."}
-        onChange={speakers_only => run("output", { target: state.target, speakers_only }, "speakers")} /></PanelSectionRow>
+        onChange={speakers_only => run("output", { target: state.target, speakers_only })} /></PanelSectionRow>
       {detailsRows(details, () => setDetails(!details), [
         ["Steam output", steam],
         ...(audio.game_error ? [["Game sound", audio.game_error] as [string, string]] : []),
@@ -243,10 +243,10 @@ export function App({ controller, files, updates, visible = true, toast }: {
   const [picking, setPicking] = useState(false);
   const readAt = useRef(Date.now());  // The backend's last answer, for the note under the values kept after it.
   if (view.connected) readAt.current = Date.now();
-  const [resets, setResets] = useState<Record<Toggle, number>>({ enable: 0, own: 0, speakers: 0, preset: 0, output: 0 });
-  const reset = (toggle?: Redraw) => {
-    if (typeof toggle === "function") toggle();
-    else if (toggle) setResets(counts => ({ ...counts, [toggle]: counts[toggle] + 1 }));
+  const [resets, setResets] = useState<Record<Dropdown, number>>({ preset: 0, output: 0 });
+  const reset = (dropdown?: Redraw) => {
+    if (typeof dropdown === "function") dropdown();
+    else if (dropdown) setResets(counts => ({ ...counts, [dropdown]: counts[dropdown] + 1 }));
   };
   const snapshot = view.snapshot;
   const locked = view.busy || !view.connected || picking;
@@ -280,13 +280,13 @@ export function App({ controller, files, updates, visible = true, toast }: {
     setLeft(section);
     setSection(next);
   };
-  const confirm = (heading: string, description: string, action: () => void, ok: string, destructive = false, toggle?: Redraw) =>
-    void confirmAction(heading, description, ok, action, { destructive, onCancel: () => reset(toggle),
+  const confirm = (heading: string, description: string, action: () => void, ok: string, destructive = false, dropdown?: Redraw) =>
+    void confirmAction(heading, description, ok, action, { destructive, onCancel: () => reset(dropdown),
       show: element => track(fnOnClose => showModal(element, undefined, { fnOnClose })) });
   const notify = (text: string) => toast?.(text);
   // Carries the sound this render showed: a dialog confirmed after a game switched it is refused.
-  const runIn = (scope: string): Run => (action, payload, toggle) => void controller.action(action, { ...payload, scope }).then(result => {
-    if (!result.ok) { notify(result.error || "The operation failed."); reset(toggle); }
+  const runIn = (scope: string): Run => (action, payload, dropdown) => controller.action(action, { ...payload, scope }).then(result => {
+    if (!result.ok) { notify(result.error || "The operation failed."); reset(dropdown); }
   });
   const run = runIn(state.scope);
   // A dialog hides the QAM: a refused name reopens it with what was typed and the reason.

@@ -515,15 +515,15 @@ it("puts a toggle back when the backend refuses its change", async () => {
   const enable = screen.getByRole("switch", { name: "Enable EQ" }) as HTMLInputElement;
   fireEvent.click(enable);
   await waitFor(() => expect(toast).toHaveBeenCalledWith("Choose a connected audio output."));
-  await waitFor(() => expect(enable.isConnected).toBe(false));  // Redrawn from the state, which is still off.
-  expect((screen.getByRole("switch", { name: "Enable EQ" }) as HTMLInputElement).checked).toBe(false);
-  await waitFor(() => expect((screen.getByRole("switch", { name: "Enable EQ" }) as HTMLInputElement).disabled).toBe(false));
+  await waitFor(() => expect(enable.checked).toBe(false));
+  await waitFor(() => expect(enable.disabled).toBe(false));
+  expect(enable.isConnected).toBe(true);  // The same row, not a new one: a new one would lose the D-pad's focus.
   open("Output");
   perform.mockImplementationOnce(async () => ({ ok: false, error: "Refused", state: await engine.status() }));
   const speakers = screen.getByRole("switch", { name: "Speakers only" }) as HTMLInputElement;
   fireEvent.click(speakers);
-  await waitFor(() => expect(speakers.isConnected).toBe(false));
-  expect((screen.getByRole("switch", { name: "Speakers only" }) as HTMLInputElement).checked).toBe(true);
+  expect(speakers.checked).toBe(false);
+  await waitFor(() => expect(speakers.checked).toBe(true));
 });
 
 it("puts a dropdown back when the backend refuses the pick: Steam's keeps showing it otherwise", async () => {
@@ -542,21 +542,17 @@ it("puts a dropdown back when the backend refuses the pick: Steam's keeps showin
   expect(perform.mock.calls.map(call => call[0])).toEqual(["select", "output"]);
 });
 
-it("redraws only the toggle whose change was refused, so the others keep their place", async () => {
+it("puts Own sound back when the backend refuses its change", async () => {
   const engine = new PreviewEngine();
   Object.assign(engine.value, { game: { appid: "7", name: "Celeste" } });
   engine.value.state.games["7"] = { name: "Celeste" };
   engine.value.state.scope = "7";
   const { perform } = await setup(engine);
-  expect(screen.getByText("Sound changes apply to this game only. The preset library is shared.")).toBeTruthy();
-  const enable = screen.getByRole("switch", { name: "Enable EQ" });
-  const own = screen.getByRole("switch", { name: "Own sound for Celeste" });
+  const own = screen.getByRole("switch", { name: "Own sound for Celeste" }) as HTMLInputElement;
   perform.mockImplementationOnce(async () => ({ ok: false, error: "Refused", state: await engine.status() }));
   fireEvent.click(own);
-  await waitFor(() => expect(own.isConnected).toBe(false));
-  expect((screen.getByRole("switch", { name: "Own sound for Celeste" }) as HTMLInputElement).checked).toBe(true);
-  expect(enable.isConnected).toBe(true);
-  expect(screen.getByRole("switch", { name: "Enable EQ" })).toBe(enable);
+  expect(own.checked).toBe(false);
+  await waitFor(() => expect(own.checked).toBe(true));
 });
 
 it("locks the panel while a file picker is open", async () => {
