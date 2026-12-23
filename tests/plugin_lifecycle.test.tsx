@@ -77,12 +77,6 @@ async function setup(fake = false) {
 }
 
 const celeste = { appid: 7, display_name: "Celeste" };
-const everyday = async (name: string) => {  // Cancels or confirms the "Forget the sound for ...?" dialog.
-  fireEvent.click(screen.getByRole("switch", { name: "Own sound for Hades" }));
-  await tick(0);
-  fireEvent.click(screen.getByRole("button", { name }));
-  await tick(100);
-};
 
 it("offers a running game its own sound and lists it under Presets", async () => {
   await setup(true);
@@ -95,8 +89,6 @@ it("offers a running game its own sound and lists it under Presets", async () =>
   await tick(100);
   expect(decky.perform).toHaveBeenCalledWith("own_sound", { enabled: true, appid: "1145360", scope: "" }, expect.any(Number));
   expect(screen.queryByText("Own sound for Hades", { selector: ".deq-small" })).toBeNull();  // The switch says it; the card does not repeat it.
-  await everyday("Cancel");
-  expect((screen.getByRole("switch", { name: "Own sound for Hades" }) as HTMLInputElement).checked).toBe(true);
   open("Presets");
   fireEvent.click(screen.getByRole("button", { name: "Forget Hades" }));
   await tick(0);
@@ -114,13 +106,14 @@ it("gives a game back the everyday sound when its own sound is turned off", asyn
   await tick(4000);
   fireEvent.click(screen.getByRole("switch", { name: "Own sound for Hades" }));
   await tick(100);
-  await everyday("Forget");
+  fireEvent.click(screen.getByRole("switch", { name: "Own sound for Hades" }));  // Nothing is lost, so nothing is asked.
+  await tick(100);
   expect(decky.perform).toHaveBeenLastCalledWith("own_sound", { enabled: false, appid: "1145360", scope: "1145360" }, expect.any(Number));
   expect(engine.value.state.scope).toBe("");
-  expect(engine.value.state.games).toEqual({});
+  expect(engine.value.state.games).toEqual({ "1145360": { name: "Hades", off: true } });
   expect((screen.getByRole("switch", { name: "Own sound for Hades" }) as HTMLInputElement).checked).toBe(false);
   expect(screen.queryByText("Own sound for Hades", { selector: ".deq-small" })).toBeNull();
-  expect(screen.getByText("This game uses your everyday sound.")).toBeTruthy();
+  expect(screen.getByText("This game uses your everyday sound. Its own is kept for when you turn this on.")).toBeTruthy();
 });
 
 it("says a saved game sound could not be applied when its switch was refused", async () => {

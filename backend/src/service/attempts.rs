@@ -40,15 +40,19 @@ const SOFTER: Step = Act("edit", |_| json!({"eq": bass(-2.0)}));
 const LOUDER: Step = Act("edit", |_| json!({"eq": bass(9.0), "boost": 6}));
 const WARM: Step = Act("save_as", |_| json!({"name": "Warm"}));
 const OWN: Step = Act("own_sound", |_| json!({"enabled": true, "appid": "730"}));
+const OWN_OFF: Step = Act("own_sound", |_| json!({"enabled": false, "appid": "730"}));
+const GO_2: Step = Act("select", |_| json!({"id": "legion-go-2"}));
+const FLAT_PRESET: Step = Act("select", |_| json!({"id": "flat"}));
 const FORGET: Step = Act("forget_game", |_| json!({"appid": "730"}));
 const RESET: Step = Act("reset", |_| json!({}));
 const REFRESH: Step = Act("refresh", |_| json!({}));
 
-const SOUND: [Attempt; 10] = [
+const SOUND: [Attempt; 11] = [
     (&[ON, LOUDER], SOFTER, same),
     (&[ON, SOFTER], LOUDER, same),
     (&[ON, SOFTER], RESET, same),
-    (&[ON], Act("select", |_| json!({"id": "legion-go-2"})), same),
+    (&[ON], GO_2, same),
+    (&[ON, LOUDER, GO_2], FLAT_PRESET, same), // The Volume boost goes back from 9 to 6 dB.
     (
         &[ON, WARM, LOUDER],
         Act("revert", |s| json!({"id": selected(s)})),
@@ -100,13 +104,10 @@ const ROUTING: [Attempt; 7] = [
     ),
 ];
 
-const GAMES: [Attempt; 6] = [
+const GAMES: [Attempt; 7] = [
     (&[ON, Game("730")], OWN, same),
-    (
-        &[ON, Game("730"), OWN, SOFTER],
-        Act("own_sound", |_| json!({"enabled": false, "appid": "730"})),
-        same,
-    ),
+    (&[ON, Game("730"), OWN, SOFTER], OWN_OFF, same),
+    (&[ON, Game("730"), OWN, SOFTER, OWN_OFF], OWN, same),
     (&[ON, Game("730"), OWN, LOUDER], FORGET, same),
     (&[ON, Game("730"), OWN, LOUDER, Game("")], FORGET, same),
     (&[ON, Game("730"), OWN, LOUDER], Game(""), same),
