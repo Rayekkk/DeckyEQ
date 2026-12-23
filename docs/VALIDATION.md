@@ -9,8 +9,8 @@ development builds (1.0.0, 1.1.0 and 1.1.1 before the first public release), not
 ## 2.0.0 (2026-12-23): DeckyKit-RS v0.6.0
 
 Device: Legion Go 2, SteamOS 3.9.10, Decky Loader 4.0.0, installed through Decky's installer over an earlier build of
-2.0.0. The speakers stayed muted at 0%, so nothing here was heard. What marks a check as **simulated**: the sound went to
-an empty virtual output (a null sink that stands in for headphones), not to a real device.
+2.0.0. The speakers were muted whenever something played, so nothing here was heard. In a check marked **simulated**
+the sound went to an empty virtual output (a null sink that stands in for headphones), not to a real device.
 
 - `npm run check` passes on Windows (the backend's tests also in WSL). The answers, files and programs of 1.2.0 and this
   version differ only where `tests/diff/README.md` says so, and the updaters of 1.0.0, 1.1.0, 1.1.1 and 1.2.0 accept the
@@ -25,7 +25,11 @@ an empty virtual output (a null sink that stands in for headphones), not to a re
 - **Simulated**: the output disappeared (EQ waited and no filter was left) and came back (EQ was on it within 3 s, with
   the same sound).
 - Own sound with a real game, Hollow Knight: DeckyEQ saw it start and end, and the everyday sound came back after it.
-- Sleep for 20 s and a restart of Decky: one filter, the same settings, the speakers still muted at 0%.
+- Sleep for 20 s and a restart of Decky: one filter and the same settings.
+- The speakers' own volume, sampled all the time: at 10% it stayed at 10% through EQ off and on, a restart of Decky and
+  sleep, and muted speakers stayed muted. With **DeckyEQ** chosen as Steam's output (by a command, not in Steam's menu)
+  the output went back to the speakers at the volume that was heard: 10%, or 5% with DeckyEQ at 50%, or muted with
+  DeckyEQ muted. It was never higher on the way.
 - The panel and About, with the Stable and Beta channels, show what they should.
 
 Not checked here: how it sounds, headphones plugged in while something plays, the 3.5 mm jack, Bluetooth and HDMI.

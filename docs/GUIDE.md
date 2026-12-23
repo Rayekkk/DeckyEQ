@@ -226,9 +226,10 @@ was no jump in volume when I turned the sound down and EQ off, and a muted outpu
 over the sound and gave it back on their own; EQ waited in **Standby** while they played. In a measurement the sound
 before and after a flat EQ was identical, sample for sample.
 
-The last checks before the release, on SteamOS 3.9.10, were made with the speakers muted. The sound levels, the switch to
-another output and an output that disappears were **simulated** there: the sound went to an empty virtual output, not to
-headphones. Per-game sound used a real game, and sleep and a restart of Decky were real.
+The last checks before the release, on SteamOS 3.9.10, were made without listening: the speakers were muted whenever
+something played. The sound levels, the switch to another output and an output that disappears were **simulated**: the
+sound went to an empty virtual output, not to headphones. Per-game sound was checked with a real game, and the
+speakers' own volume through EQ off and on, sleep and a restart of Decky.
 
 The 3.5 mm jack, Bluetooth and HDMI have not been checked yet, and other handhelds have not been tested. The
 [validation record](VALIDATION.md) has the details.
