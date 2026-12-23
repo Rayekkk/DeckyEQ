@@ -1145,7 +1145,7 @@ impl Runtime {
         })
     }
 
-    /// Starts the filter in front of target; nothing else in the audio session changes. [`OUTPUT_GONE`]: the target
+    /// Starts the filter in front of target; nothing else in the audio session changes. `OUTPUT_GONE`: the target
     /// went away (or left its speaker port) meanwhile, so nothing runs.
     pub async fn start(
         &self,
