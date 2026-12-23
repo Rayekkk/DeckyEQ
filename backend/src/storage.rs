@@ -632,6 +632,9 @@ mod tests {
         refused("home/x.json", "An absolute file path is required.");
         let invalid = "Choose a path in your home directory.";
         refused("", invalid);
+        // As long as a path may be, and one longer.
+        refused(&"x".repeat(4096), "An absolute file path is required.");
+        refused(&"x".repeat(4097), invalid);
         refused(
             &path(&format!("home/sub{}/good.json", "/.".repeat(2048))),
             invalid,

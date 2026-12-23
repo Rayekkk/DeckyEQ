@@ -1249,6 +1249,24 @@ fn slider_edits_need_no_rescan_and_reach_the_disk_soon_after_or_at_the_unload() 
 }
 
 #[test]
+fn a_change_of_the_library_alone_runs_no_audio_tool() {
+    session(
+        |_| {},
+        |s| async move {
+            s.enable().await;
+            s.service.runtime.age_for_tests(VERIFY_SECONDS + 1.0); // A change of the sound would read it back.
+            let calls = s.audio.borrow().calls;
+            s.act("save_as", json!({"name": "Warm"})).await;
+            let id = s.data()["selected"].clone();
+            s.act("rename", json!({"id": id, "name": "Warmer"})).await;
+            assert_eq!(s.saved()["presets"][0]["name"], json!("Warmer"));
+            assert_eq!(s.audio.borrow().calls, calls);
+            assert!(s.plays(&bass(4.0)));
+        },
+    );
+}
+
+#[test]
 fn the_monitor_follows_the_headphones_and_looks_again_soon_after_a_hiccup() {
     session(
         |_| {},
@@ -1530,6 +1548,36 @@ fn log_of(name: &str, scenario: impl FnOnce()) -> Option<String> {
 }
 
 #[test]
+fn a_bug_at_the_start_is_logged_and_leaves_no_half_started_filter() {
+    let name =
+        "service::session_tests::a_bug_at_the_start_is_logged_and_leaves_no_half_started_filter";
+    let scenario = || {
+        for bug in [true, false] {
+            session(
+                |dir| std::fs::write(dir.join("settings/settings.json"), SETTINGS_1_0).unwrap(),
+                |s| async move {
+                    if bug {
+                        // In the first look at the filter, which runs by then.
+                        s.audio.borrow_mut().always = vec![(vec![], Trouble::PanicBefore)];
+                    } else {
+                        std::fs::remove_file(&s.service.runtime.stage_library).unwrap();
+                    }
+                    s.service.start().await;
+                    assert_eq!(s.phase(), Phase::Error);
+                    assert!(!s.service.runtime.has_process());
+                    s.service.close().await;
+                },
+            );
+        }
+    };
+    let Some(log) = log_of(name, scenario) else {
+        return;
+    };
+    let times = log.matches("Starting the audio failed: ").count();
+    assert_eq!(times, 1, "{log}");
+}
+
+#[test]
 fn the_log_names_changes_and_failures_once() {
     let name = "service::session_tests::the_log_names_changes_and_failures_once";
     let scenario = || {
@@ -1557,10 +1605,15 @@ fn the_log_names_changes_and_failures_once() {
                 s.audio.borrow_mut().broken = Some(("pactl", BUG));
                 s.refused("refresh", json!({})).await;
                 *s.service.error.borrow_mut() = None;
-                // The same one again is known by then; the last is a hiccup.
-                for class in [BUG, BUG, BUG, NO_ANSWER] {
-                    s.audio.borrow_mut().broken = Some(("pactl", class));
+                // The same one again is known by then, until the sound (None) was back; NO_ANSWER is a hiccup.
+                let (bug, other) = (Some(BUG), Some("Other"));
+                for class in [bug, bug, bug, Some(NO_ANSWER), other, None, other] {
+                    s.audio.borrow_mut().broken = class.map(|class| ("pactl", class));
                     s.service.retry_at.set(0.0);
+                    if class.is_none() {
+                        s.event().await;
+                        continue;
+                    }
                     s.service.owed.set(true);
                     let seen = || (s.service.failures.get(), s.service.tool_errors.get());
                     let before = seen();
@@ -1593,7 +1646,8 @@ fn the_log_names_changes_and_failures_once() {
         ("Applying the change failed: ", 1),
         ("Restoring the previous sound failed: ", 1),
         ("Reconnecting EQ failed: ", 1),
-        ("The DeckyEQ audio monitor failed: ", 1),
+        ("The DeckyEQ audio monitor failed: Bug: ", 1),
+        ("The DeckyEQ audio monitor failed: Other: ", 2),
         (DRAFT_WARNING, 1),
     ] {
         assert_eq!(log.matches(line).count(), times, "{line}\n{log}");

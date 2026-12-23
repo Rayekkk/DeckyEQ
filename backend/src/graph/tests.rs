@@ -251,6 +251,30 @@ fn frequencies_cut_to_the_graph_rate_still_match() {
     assert!(!same_controls(&cut(30000.0), &expected)); // no graph runs at 30 kHz: an old value
 }
 
+#[test]
+fn a_rounded_readback_is_the_same_control_and_a_changed_one_is_not() {
+    let same = |actual: f64, expected: f64| {
+        let one = |v| -> Controls { vec![("bass_l:Gain".into(), v)] };
+        same_controls(&one(actual), &one(expected))
+    };
+    for (actual, expected) in [
+        (0.123457, 0.1234567), // six decimal places
+        (-0.123457, -0.1234567),
+        (0.0, 0.0000004),
+        (12345.677734, 12345.678), // a 32-bit float
+    ] {
+        assert!(same(actual, expected), "{actual} {expected}");
+    }
+    for (actual, expected) in [
+        (0.000001, 0.0),
+        (0.10001, 0.1),
+        (-3.0, 3.0),
+        (12346.0, 12345.678),
+    ] {
+        assert!(!same(actual, expected), "{actual} {expected}");
+    }
+}
+
 fn finite() -> impl Strategy<Value = f64> {
     any::<f64>().prop_filter("finite", |f| f.is_finite())
 }

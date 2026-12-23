@@ -595,6 +595,11 @@ fn without_audio_the_presets_still_work_and_eq_says_why_it_cannot() {
         let on = json!({"enabled": true});
         refused(&service, "enable", on, "No audio tools.").await;
         assert_eq!(on_disk(dir.path())["working"], bass(2.0));
+        // EQ was left on while there still was audio.
+        service.owed.set(false);
+        service.data.borrow_mut().enabled = true;
+        act(&service, "edit", json!({"eq": bass(3.0)})).await;
+        assert_eq!(data(&service)["working"], bass(3.0));
         service.close().await;
     });
 }
