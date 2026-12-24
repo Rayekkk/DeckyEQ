@@ -6,7 +6,7 @@
 [![Downloads](https://img.shields.io/github/downloads/Rayekkk/DeckyEQ/total?label=downloads&style=flat-square&logoColor=white&color=15803D&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZiI%2BPHBhdGggZD0iTTkgMmg2djhoNWwtOCA4LTgtOGg1ek0zIDIwaDE4djJIM3oiLz48L3N2Zz4%3D)](https://github.com/Rayekkk/DeckyEQ/releases)
 [![Last commit](https://img.shields.io/github/last-commit/Rayekkk/DeckyEQ?label=last%20commit&style=flat-square&logoColor=white&logo=git&color=0969DA)](https://github.com/Rayekkk/DeckyEQ/commits/main)
 [![License](https://img.shields.io/github/license/Rayekkk/DeckyEQ?label=license&style=flat-square&logoColor=white&logo=opensourceinitiative&color=9A6700)](LICENSE)<br>
-[![Tested on](https://img.shields.io/badge/tested_on-Legion_Go_2-6E40C9?style=flat-square&logoColor=white&logo=lenovo)](#requirements)
+[![Tested on](https://img.shields.io/badge/tested_on-Legion_Go_2_%7C_Odin_3-6E40C9?style=flat-square&logoColor=white)](#requirements)
 [![SteamOS 3.7 or newer](https://img.shields.io/badge/SteamOS-3.7%2B-0E7490?style=flat-square&logoColor=white&logo=steam)](#requirements)
 
 **A live 10-band equalizer for SteamOS handhelds, in the Steam overlay.** It works on everything your console plays, while you listen. The volume slider, the volume buttons and Steam's output choice keep working as before.
@@ -48,12 +48,12 @@ and uninstalling brings the sound back to normal at the same volume.
 
 | Requirement | Details |
 |---|---|
-| **Device** | A SteamOS handheld. Tested on the **Legion Go 2** only |
-| **System** | SteamOS 3.7 or newer, in Gaming Mode, tested on 3.9.10 |
+| **Device** | A SteamOS handheld. Tested on the **Legion Go 2** and, only by measuring, the **Odin 3** (Armada) |
+| **System** | SteamOS 3.7 or newer, in Gaming Mode, tested on 3.9.10; also Armada 20261224 |
 | **Plugin loader** | The newest stable [Decky Loader](https://decky.xyz) |
 | **Extra packages** | None, and no root access |
 
-Processors: x86_64 and ARM (aarch64). Not checked on a device yet: the 3.5 mm jack, Bluetooth, HDMI and any ARM device.
+Processors: x86_64 and ARM (aarch64). Not checked on a device yet: the 3.5 mm jack, Bluetooth, HDMI, and how the Odin 3 sounds with EQ.
 
 ## Installation
 

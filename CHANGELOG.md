@@ -7,7 +7,7 @@ All notable changes to DeckyEQ, newest first.
 ### ✨ Added
 
 - **Updates:** **Update channel** in About, Stable or Beta. Beta also offers test versions before their full release.
-- **Plugin:** runs on ARM (aarch64) SteamOS devices too; not tested on one yet.
+- **Plugin:** runs on ARM (aarch64) devices too, checked on an Odin 3 with Armada.
 
 ### 🔧 Changed
 

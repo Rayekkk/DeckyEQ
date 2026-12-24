@@ -245,20 +245,24 @@ On 2026-12-24 I listened again. With music on the speakers, turning EQ off and o
 crackled. USB-C headphones plugged in while music played took over without a jump in volume, with EQ in **Standby**;
 after I unplugged them, the speakers played with EQ again.
 
-The 3.5 mm jack, Bluetooth and HDMI have not been checked yet, and other handhelds have not been tested. The
+The 3.5 mm jack, Bluetooth and HDMI have not been checked yet. Of other handhelds, only the Odin 3 was tried. The
 [validation record](VALIDATION.md) has the details.
 
 | | Needed | Tested on |
 |---|---|---|
-| Device | A SteamOS handheld | Lenovo Legion Go 2 |
-| System | SteamOS 3.7 or newer, the newest stable Decky Loader | SteamOS 3.9.10, Decky Loader 4.0.0 |
-| Audio | PipeWire with WirePlumber 0.5 or newer | PipeWire 1.6.8, WirePlumber 0.5.18 |
-| System tools | `pipewire`, `pw-cli`, `pw-dump` and `pactl`, all part of SteamOS | The versions in SteamOS 3.9.10 |
+| Device | A SteamOS handheld | Lenovo Legion Go 2, Odin 3 (ARM) |
+| System | SteamOS 3.7 or newer, the newest stable Decky Loader | SteamOS 3.9.10 and Armada 20261224, Decky Loader 4.0.0 |
+| Audio | PipeWire with WirePlumber 0.5 or newer | PipeWire 1.6.8, WirePlumber 0.5.18; on Armada 1.6.12 and 0.5.19 |
+| System tools | `pipewire`, `pw-cli`, `pw-dump` and `pactl`, all part of SteamOS | The versions in SteamOS 3.9.10 and Armada 20261224 |
 | Internet | Only to check for and download updates | |
 
 Sound levels were measured with and without EQ, and the **Legion Go 2** preset was tuned on the
 device. Plugin reloads, updates and PipeWire restarts were tested there too. Automated
 tests run on Linux and Windows for every change.
+
+On the Odin 3, the levels behind the filter were measured on a virtual output: presets, volume boost with the limiter,
+and stereo width. A game's sound went through the filter to the speakers, and EQ came back after a Decky restart. The
+speakers were muted, so I have not listened to it there.
 
 DeckyEQ changes the sound of your console and can make it louder. It is provided as is, without
 warranty (see [LICENSE](../LICENSE)); use it at your own risk.
