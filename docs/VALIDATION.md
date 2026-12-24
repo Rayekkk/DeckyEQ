@@ -6,6 +6,28 @@ deployment ran on Legion Go 2 on 2026-09-07.
 The release before 2.0.0 is **1.2.0**. The records below the 1.1.0 section use the numbers of internal
 development builds (1.0.0, 1.1.0 and 1.1.1 before the first public release), not of published releases.
 
+## 2.0.0 (2026-12-24): DeckyKit-RS v1.0.0
+
+Device: Legion Go 2, SteamOS 3.9.10, Decky Loader 4.0.0, installed through Decky's installer. The output was muted and at
+0% during these checks:
+
+- Installing it kept the settings file byte for byte, and all 49 installed files matched the package.
+- One DeckyEQ filter in PipeWire, the default output unchanged, and no errors in the log.
+- The main screen, Equalizer, Presets, Output and About show what they should, and **Enable EQ** went off and on.
+- With the settings folder read-only, turning the switch was refused with a message, the panel went back to **LIVE** and
+  EQ stayed on.
+- Hollow Knight with its own sound, started and closed twice: the sound changed with the game both ways and was saved,
+  and the game played through DeckyEQ.
+
+I listened separately on the same day:
+
+- Music on the speakers: turning **Enable EQ** off and on was heard at once, and nothing crackled.
+- USB-C headphones plugged in while quiet music played took over without a jump in volume, and DeckyEQ showed
+  **Standby**. After I unplugged them, the speakers played with EQ again.
+
+Not checked here: a full disk when the game changes, a real microSD card or USB drive, the 3.5 mm jack, Bluetooth, HDMI
+and any ARM device.
+
 ## 2.0.0 (2026-12-23): DeckyKit-RS v0.6.0
 
 Device: Legion Go 2, SteamOS 3.9.10, Decky Loader 4.0.0, installed through Decky's installer over an earlier build of

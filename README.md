@@ -49,7 +49,7 @@ and uninstalling brings the sound back to normal at the same volume.
 | Requirement | Details |
 |---|---|
 | **Device** | A SteamOS handheld. Tested on the **Legion Go 2** only |
-| **System** | SteamOS 3.7 or newer, in Gaming Mode |
+| **System** | SteamOS 3.7 or newer, in Gaming Mode, tested on 3.9.10 |
 | **Plugin loader** | The newest stable [Decky Loader](https://decky.xyz) |
 | **Extra packages** | None, and no root access |
 
@@ -79,7 +79,7 @@ Plugins from the official store stay installed, but get no update offers while t
 ### Updating and uninstalling
 
 - **Update:** open **About → Check for updates** in DeckyEQ and choose **Update to &lt;version&gt;**. Nothing is installed without your confirmation.
-- **Uninstall:** remove DeckyEQ in **Decky Settings → Plugins**. Your sound goes back to normal at the same volume. Exported presets in `~/Documents/DeckyEQ/` stay.
+- **Uninstall:** remove DeckyEQ in **Decky Settings → Plugins**. Your sound goes back to normal at the same volume. Your settings and saved presets stay in `~/homebrew/settings/DeckyEQ/`, exported presets in `~/Documents/DeckyEQ/`.
 
 ## Quick start
 

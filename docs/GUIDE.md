@@ -67,8 +67,8 @@ down: drag one with your finger, or move to the curve and press **A**.
 | D-pad left / right | Choose the band (or pair, with **Five sliders**) |
 | D-pad up / down | Change its gain in 0.5 dB steps |
 | X | Set it flat |
-| LT / RT (full screen) | Make the band wider or narrower |
-| Y (full screen) | Change its filter type |
+| LT / RT (full screen, not with **Five sliders**) | Make the band wider or narrower |
+| Y (full screen, not with **Five sliders**) | Change its filter type |
 | B | Finish editing |
 
 **Edit full screen** on **Equalizer** shows the same curve larger, with the preset list,
@@ -81,8 +81,8 @@ down: drag one with your finger, or move to the curve and press **A**.
 
 A **bell** lifts or cuts the sound around its frequency, a **low shelf** everything below it
 and a **high shelf** everything above it. A wider band affects more of its neighbours. Above
-the graph you see the chosen band's frequency and gain, and while editing also its type and Q
-(its width).
+the graph you see the chosen band's frequency and gain, and while editing or in full screen
+also its type and Q (its width); with **Five sliders** only the pair and its gain.
 
 A band's frequency cannot be changed. A band slightly off its usual frequency (the Go S
 file's 31.25 Hz) moves there when you edit it. A band that DeckyEQ 1.0 moved, or an imported
@@ -236,10 +236,14 @@ was no jump in volume when I turned the sound down and EQ off, and a muted outpu
 over the sound and gave it back on their own; EQ waited in **Standby** while they played. A flat EQ keeps the
 level and the balance of the sound; only the phase of the lowest notes turns.
 
-The last checks before the release, on SteamOS 3.9.10, were made without listening: the speakers were muted whenever
+The checks of 2026-12-23, on SteamOS 3.9.10, were made without listening: the speakers were muted whenever
 something played. The sound levels, the switch to another output and an output that disappears were **simulated**: the
 sound went to an empty virtual output, not to headphones. Per-game sound was checked with a real game, and the
 speakers' own volume through EQ off and on, sleep and a restart of Decky.
+
+On 2026-12-24 I listened again. With music on the speakers, turning EQ off and on was heard at once and nothing
+crackled. USB-C headphones plugged in while music played took over without a jump in volume, with EQ in **Standby**;
+after I unplugged them, the speakers played with EQ again.
 
 The 3.5 mm jack, Bluetooth and HDMI have not been checked yet, and other handhelds have not been tested. The
 [validation record](VALIDATION.md) has the details.
