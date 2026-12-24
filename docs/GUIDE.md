@@ -161,6 +161,8 @@ after you confirm, so Decky's **Store** tab lists Rayek's plugins and offers the
 the official store stay installed, but get no update offers while it is selected; switch back in
 **Decky Settings → General → Store channel → Default**.
 
+<a href="screenshots/about.png"><img src="screenshots/about.png" alt="About page with version, author, license, Rayek's store and updates" width="360"></a>
+
 ## Troubleshooting
 
 | What you see | What to do |
