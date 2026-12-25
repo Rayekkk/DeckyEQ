@@ -68,6 +68,7 @@ fn plugin(eq: Rc<Eq>) -> Plugin {
 }
 
 fn main() {
+    dk::plugin::relay_if_asked(); // first: under Decky Loader main runs twice
     let plugin_dir = dk::plugin::plugin_dir().unwrap_or_default();
     let home = dk::user_home().unwrap_or_else(|_| PathBuf::from("/"));
     let eq = Eq::new(
